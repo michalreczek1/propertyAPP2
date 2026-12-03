@@ -1439,12 +1439,12 @@ async function renderDashboard(root) {
     }
 
     <div class="kpi-strip">
-      <div class="kpi-hero">
-        <div class="kh-label">Przychód miesiąca <span class="live-dot"></span></div>
-        <div class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></div>
-        <div class="kh-delta">${deltaPill(r.delta_vs_prev)}</div>
-        <div class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} najemców · z ${fmtPLN(r.expected || 0)} oczekiwanych</div>
-      </div>
+      <button type="button" class="kpi-hero revenue-card" id="dashboard-revenue" aria-haspopup="dialog" aria-label="Pokaż podsumowanie przychodu miesiąca">
+        <span class="kh-label">Przychód miesiąca <span class="live-dot"></span></span>
+        <span class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></span>
+        <span class="kh-delta">${deltaPill(r.delta_vs_prev)}</span>
+        <span class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} najemców · z ${fmtPLN(r.expected || 0)} oczekiwanych</span>
+      </button>
       <div class="kpi-sm">
         <div class="ks-icon ki-e"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
         <div class="ks-label">Obłożenie</div>
@@ -1610,6 +1610,7 @@ async function renderDashboard(root) {
     </div>`;
 
   document.getElementById('add-payment').onclick = () => editPayment(null);
+  document.getElementById('dashboard-revenue').onclick = () => openRevenueSummary(d);
   document.getElementById('dashboard-add-expense').onclick = () => editExpense(null);
   document.getElementById('dashboard-tax').onclick = async () => {
     const settings = await Api.get('/settings');
@@ -1698,6 +1699,44 @@ async function renderDashboard(root) {
       options: chartBaseOpts(),
     });
   }
+}
+
+function openRevenueSummary(dashboard) {
+  const paid = dashboard.revenue.gross || 0;
+  const expected = dashboard.revenue.expected || 0;
+  const missing = Math.max(0, Math.round((expected - paid) * 100) / 100);
+  const surplus = Math.max(0, Math.round((paid - expected) * 100) / 100);
+  const trigger = document.getElementById('dashboard-revenue');
+  const dialog = modal({
+    title: 'Przychód miesiąca',
+    body: `<div class="revenue-summary">
+      <p class="revenue-summary-period">${escapeHtml(dashboard.period_label)}</p>
+      <table class="revenue-summary-table" aria-label="Podsumowanie przychodu miesiąca">
+        <tbody>
+          <tr><th scope="row">Wpłacono</th><td class="mono-e">${fmtPLN2(paid)} zł</td></tr>
+          <tr><th scope="row">Pozostało do zapłaty</th><td class="${missing > 0 ? 'mono-r' : 'mono'}">${fmtPLN2(missing)} zł</td></tr>
+          <tr><th scope="row">Oczekiwano</th><td class="mono">${fmtPLN2(expected)} zł</td></tr>
+          ${surplus > 0 ? `<tr><th scope="row">Nadwyżka wpłat</th><td class="mono-e">${fmtPLN2(surplus)} zł</td></tr>` : ''}
+        </tbody>
+      </table>
+      <p class="revenue-summary-note">Czynsz, media i inne opłaty, bez kar. Wpłacono obejmuje wpłaty zatwierdzone i częściowe.</p>
+    </div>`,
+    onClose: () => trigger?.focus({ preventScroll: true }),
+  });
+  dialog.root.classList.add('revenue-summary-modal');
+  dialog.root.setAttribute('role', 'dialog');
+  dialog.root.setAttribute('aria-modal', 'true');
+  dialog.root.setAttribute('aria-label', 'Przychód miesiąca');
+  const close = dialog.root.querySelector('#m-close');
+  close.setAttribute('aria-label', 'Zamknij podsumowanie');
+  dialog.root.onkeydown = (event) => {
+    if (event.key === 'Escape') dialog.close();
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      close.focus();
+    }
+  };
+  close.focus();
 }
 
 function priorityLabel(priority) {

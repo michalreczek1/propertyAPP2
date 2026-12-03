@@ -75,6 +75,72 @@ async function cleanupPaymentFixture(request, fixture) {
 }
 
 for (const width of [1440, 390]) {
+  test(`monthly revenue popup shows current totals at ${width}px`, async ({ page, request }, testInfo) => {
+    const fixture = await createPaymentFixture(request, '__revenue_popup', {
+      status: 'partial',
+      totalPaid: 700.25,
+    });
+    const currency = (value) =>
+      `${Number(value).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/#dashboard');
+      const card = page.getByRole('button', { name: 'Pokaż podsumowanie przychodu miesiąca' });
+      await card.click();
+      const popup = page.getByRole('dialog', { name: 'Przychód miesiąca', exact: true });
+      await expect(popup).toBeVisible();
+      const data = await (await request.get(`/api/dashboard?period=${currentPeriodISO()}`)).json();
+      await expect(popup.getByRole('row', { name: /^Wpłacono / })).toContainText(
+        currency(data.revenue.gross),
+      );
+      await expect(popup.getByRole('row', { name: /^Pozostało do zapłaty / })).toContainText(
+        currency(data.revenue.expected - data.revenue.gross),
+      );
+      await expect(popup.getByRole('row', { name: /^Oczekiwano / })).toContainText(
+        currency(data.revenue.expected),
+      );
+      await expect(popup).toContainText(data.period_label);
+      await expect(popup.getByRole('table')).toHaveCount(1);
+      await popup.screenshot({ path: testInfo.outputPath(`revenue-popup-${width}.png`) });
+      const box = await popup.boundingBox();
+      expect(box.width).toBeLessThanOrEqual(Math.min(width, 420));
+      await page.keyboard.press('Escape');
+      await expect(popup).toHaveCount(0);
+      await expect(card).toBeFocused();
+
+      const update = await request.put(`/api/payments/${fixture.paymentId}`, {
+        data: { status: 'paid', total_paid: 1600 },
+      });
+      expect(update.ok()).toBeTruthy();
+      await page.reload();
+      await card.focus();
+      await page.keyboard.press('Enter');
+      await expect(popup.getByRole('row', { name: /^Pozostało do zapłaty / })).toContainText('0,00 zł');
+      await expect(popup.getByRole('row', { name: /^Nadwyżka wpłat / })).toContainText('45,00 zł');
+      await popup.getByRole('button', { name: 'Zamknij podsumowanie' }).click();
+      await expect(popup).toHaveCount(0);
+
+      const next = new Date();
+      next.setMonth(next.getMonth() + 1);
+      const nextPeriod = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+      await page.locator(width === 390 ? '[data-mobile-period="+1"]' : '[data-period="+1"]').click();
+      await expect(page.getByText('Przychód miesiąca')).toBeVisible();
+      await card.click();
+      const nextData = await (await request.get(`/api/dashboard?period=${nextPeriod}`)).json();
+      await expect(popup).toContainText(nextData.period_label);
+      await expect(popup.getByRole('row', { name: /^Oczekiwano / })).toContainText(
+        currency(nextData.revenue.expected),
+      );
+      await expect(popup.getByRole('row', { name: /^Wpłacono / })).toContainText(
+        currency(nextData.revenue.gross),
+      );
+    } finally {
+      await cleanupPaymentFixture(request, fixture);
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
   test(`dashboard edits shared payment and expense records at ${width}px`, async ({
     page,
     request,
