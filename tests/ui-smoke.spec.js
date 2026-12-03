@@ -74,6 +74,146 @@ async function cleanupPaymentFixture(request, fixture) {
   await request.delete(`/api/properties/${fixture.propertyId}`).catch(() => {});
 }
 
+for (const width of [1440, 390]) {
+  test(`dashboard edits shared payment and expense records at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const fixture = await createPaymentFixture(request, '__dashboard_edit');
+    let expenseId;
+    const period = currentPeriodISO();
+    const baseline = await (await request.get(`/api/dashboard?period=${period}`)).json();
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/#dashboard');
+      let row = page
+        .locator('tbody tr')
+        .filter({ has: page.locator(`[data-pay-id="${fixture.paymentId}"]`) });
+      for (const [field, value] of [
+        ['rent_amount', '1300.50'],
+        ['other_amount', '20'],
+        ['total_paid', '700.25'],
+        ['paid_date', `${period}-15`],
+      ]) {
+        await row.locator(`[data-field="${field}"]`).click();
+        const editor = row.locator('.dashboard-cell-form');
+        await editor.locator('input').fill(value);
+        await editor.getByRole('button', { name: 'Zapisz', exact: true }).click();
+        await expect(page.locator('.dashboard-cell-form')).toHaveCount(0);
+      }
+      await expect(page.locator('#modal-root .modal')).toHaveCount(0);
+      await expect(page).toHaveURL(/#dashboard$/);
+      row = page.locator('tbody tr').filter({ has: page.locator(`[data-pay-id="${fixture.paymentId}"]`) });
+      await expect(row).toContainText('700,25');
+      await expect(row).toContainText('15.');
+      await expect(row).toContainText('Częściowa');
+      const saved = await (await request.get(`/api/payments/${fixture.paymentId}`)).json();
+      expect(saved).toMatchObject({
+        total_paid: 700.25,
+        paid_date: `${period}-15`,
+        rent_amount: 1300.5,
+        other_amount: 20,
+        status: 'partial',
+        late_fee_amount: 0,
+      });
+      const dashboard = await (await request.get(`/api/dashboard?period=${period}`)).json();
+      expect(dashboard.revenue.gross).toBeCloseTo(baseline.revenue.gross + 700.25, 2);
+      const report = await (await request.get(`/api/reports?period=${period}`)).json();
+      expect(report.totals.revenue).toBe(dashboard.revenue.gross);
+
+      // Cancellation must leave the stored payment unchanged.
+      await row.locator('[data-field="total_paid"]').click();
+      await row.locator('.dashboard-cell-form input').fill('999');
+      await row.getByRole('button', { name: 'Anuluj', exact: true }).click();
+      expect((await (await request.get(`/api/payments/${fixture.paymentId}`)).json()).total_paid).toBe(
+        700.25,
+      );
+
+      await row.locator('[data-field="paid_date"]').click();
+      await row.locator('.dashboard-cell-form input').fill('');
+      await row.locator('.dashboard-cell-form input').press('Escape');
+      await row.locator('[data-field="status"]').click();
+      await row.locator('select').selectOption('paid');
+      await row.getByRole('button', { name: 'Zapisz', exact: true }).click();
+      await expect(page.locator('.dashboard-cell-form')).toHaveCount(0);
+      await expect(row).toContainText('Opłacona');
+      await row.locator('[data-field="status"]').click();
+      await row.locator('select').selectOption('partial');
+      await row.getByRole('button', { name: 'Zapisz', exact: true }).click();
+      await expect(page.locator('.dashboard-cell-form')).toHaveCount(0);
+
+      // A rejected save keeps the editor open and leaves the record intact.
+      await page.route(`**/api/payments/${fixture.paymentId}`, async (route) => {
+        if (route.request().method() === 'PUT')
+          await route.fulfill({ status: 500, json: { error: 'Test błędu zapisu' } });
+        else await route.continue();
+      });
+      await row.locator('[data-field="total_paid"]').click();
+      await row.locator('.dashboard-cell-form input').fill('999');
+      await row.getByRole('button', { name: 'Zapisz', exact: true }).click();
+      await expect(row.locator('[role="status"]')).toContainText('Test błędu zapisu');
+      expect((await (await request.get(`/api/payments/${fixture.paymentId}`)).json()).total_paid).toBe(
+        700.25,
+      );
+      await row.getByRole('button', { name: 'Anuluj', exact: true }).click();
+      await page.unroute(`**/api/payments/${fixture.paymentId}`);
+
+      await page.locator('#dashboard-add-expense').click();
+      await page.locator('#m-form [name="property_id"]').selectOption(String(fixture.propertyId));
+      await page.locator('#m-form [name="amount"]').fill('42.35');
+      await page.locator('#m-form [name="description"]').fill(fixture.name);
+      await page.locator('#m-submit').click();
+      await expect(page.locator('#modal-root .modal')).toHaveCount(0);
+      const costs = await (await request.get(`/api/expenses?period=${period}`)).json();
+      expenseId = costs.find((expense) => expense.description === fixture.name).id;
+      const costRow = page
+        .locator('#dashboard-costs tbody tr')
+        .filter({ hasText: fixture.name })
+        .filter({ hasText: '42,35' });
+      await costRow.getByRole('button', { name: 'Edytuj', exact: true }).click();
+      await page.locator('#m-form [name="amount"]').fill('52.35');
+      await page.locator('#m-submit').click();
+      await expect(page.locator('#modal-root .modal')).toHaveCount(0);
+      await expect(
+        page
+          .locator('#dashboard-costs tbody tr')
+          .filter({ hasText: fixture.name })
+          .filter({ hasText: '52,35' }),
+      ).toBeVisible();
+      expect(
+        (await (await request.get(`/api/dashboard?period=${period}`)).json()).expenses.total,
+      ).toBeCloseTo(baseline.expenses.total + 52.35, 2);
+
+      const unitButton = page.locator(`[data-dashboard-unit="${fixture.unitId}"]`);
+      await unitButton.click();
+      await page.locator('#m-form [name="base_rent"]').fill('1400');
+      await page.locator('#m-submit').click();
+      await expect(page.locator('#modal-root .modal')).toHaveCount(0);
+      await expect(page.locator('.occ-unit').filter({ has: unitButton })).toContainText(/1\s?721/);
+      await expect(page.locator('[onclick]')).toHaveCount(0);
+      await expect(page.locator('.toast')).toHaveCount(0, { timeout: 6000 });
+      await page.locator('#view-root').screenshot({ path: testInfo.outputPath(`dashboard-${width}.png`) });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+      ).toBeTruthy();
+
+      await page.goto('/#platnosci');
+      await expect(page.locator('tbody tr').filter({ hasText: fixture.name })).toContainText('700,25');
+      await page.goto('/#koszty');
+      await expect(
+        page.locator('tbody tr').filter({ hasText: fixture.name }).filter({ hasText: '52,35' }).first(),
+      ).toBeVisible();
+      await page.goto('/#dashboard');
+      await expect(page.locator('tbody tr').filter({ hasText: fixture.name }).first()).toContainText(
+        '700,25',
+      );
+    } finally {
+      if (expenseId) await request.delete(`/api/expenses/${expenseId}`);
+      await cleanupPaymentFixture(request, fixture);
+    }
+  });
+}
+
 test('dashboard and expenses render without clipping the app shell', async ({ page, request }) => {
   let fixture = null;
   await page.goto('/#dashboard');
@@ -920,6 +1060,7 @@ test('topbar command bar previews audit task creation', async ({ page }) => {
 test('mobile topbar keeps AI command bar visible and usable', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#dashboard');
+  await expect(page.getByText('Przychód miesiąca')).toBeVisible();
   const topbar = page.locator('#topbar');
   await expect(topbar).toBeVisible();
   const box = await topbar.boundingBox();

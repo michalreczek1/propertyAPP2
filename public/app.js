@@ -1400,9 +1400,12 @@ function chartBaseOpts(extra = {}) {
 
 // ═══════════════════════ DASHBOARD ═══════════════════════
 async function renderDashboard(root) {
-  const [d, attention] = await Promise.all([
+  const [d, attention, units, contracts, expenses] = await Promise.all([
     Api.get(`/dashboard?period=${State.period}`),
     Api.get(`/assistant/attention?period=${State.period}`).catch(() => null),
+    Api.get('/units'),
+    Api.get('/contracts'),
+    Api.get(`/expenses?period=${State.period}&include_owner=1`),
   ]);
   const r = d.revenue,
     e = d.expenses,
@@ -1465,6 +1468,7 @@ async function renderDashboard(root) {
         <div class="ks-label">Podatek</div>
         <div class="ks-val">${fmtPLN(t.podatek_suma || 0)}<span class="ks-unit">PLN</span></div>
         <div class="ks-delta delta-n">${t.rate || 0}% × ${fmtPLN(r.rent_paid || 0)} zł czynszu</div>
+        <button class="tb-btn tb-ghost" id="dashboard-tax">Edytuj podatek</button>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-c"><svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/></svg></div>
@@ -1488,7 +1492,8 @@ async function renderDashboard(root) {
           noPayments
             ? `<div style="padding:24px">${emptyState('Brak płatności w tym okresie.', 'Kliknij „Generuj raport" w banerze powyżej.')}</div>`
             : `
-        <div class="t-fluid">${paymentsTable(d.current_payments, false)}</div>`
+        <div class="dashboard-edit-hint">Kliknij kwotę, datę lub status, aby poprawić je w tabeli. Przycisk Edytuj otwiera wszystkie dane płatności.</div>
+        <div class="t-fluid dashboard-payments-scroll">${paymentsTable(d.current_payments, true, true)}</div>`
         }
       </div>
 
@@ -1503,16 +1508,27 @@ async function renderDashboard(root) {
             <div class="oms"><div class="oms-val" style="color:var(--t4)">${occ.vacant}</div><div class="oms-lbl">Wolne</div></div>
           </div>
           <div class="occ-units">
-            ${(d.units || [])
-              .slice(0, 7)
+            ${units
               .map(
                 (u) => `
               <div class="occ-unit">
                 <div style="min-width:0;flex:1">
-                  <div class="ou-room">${escapeHtml(u.property_name || '—')} · ${escapeHtml(u.code || u.unit_name || '')}</div>
+                  <div class="ou-room">${escapeHtml(u.property_name || '—')} · ${escapeHtml(u.code || u.name || '')}</div>
                   <div class="ou-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.tenant_name || '— wolne —')}</div>
                 </div>
-                <div class="ou-rent">${fmtPLN(u.monthly || 0)} zł</div>
+                <div class="ou-rent">${fmtPLN((u.base_rent || 0) + (u.base_media || 0))} zł</div>
+                <div class="dashboard-unit-actions">
+                  <button class="tb-btn tb-ghost" data-dashboard-unit="${u.id}">Lokal</button>
+                  <button class="tb-btn tb-ghost" data-dashboard-property="${u.property_id}">Nieruchomość</button>
+                  ${u.tenant_id ? `<button class="tb-btn tb-ghost" data-dashboard-tenant="${u.tenant_id}">Najemca</button>` : ''}
+                  ${contracts
+                    .filter((c) => c.unit_id === u.id && c.status === 'active')
+                    .map(
+                      (c) =>
+                        `<button class="tb-btn tb-ghost" data-dashboard-contract="${c.id}">Umowa</button>`,
+                    )
+                    .join('')}
+                </div>
               </div>`,
               )
               .join('')}
@@ -1564,6 +1580,25 @@ async function renderDashboard(root) {
       </div>
     </div>
 
+    <div class="gc" id="dashboard-costs">
+      <div class="ch"><div><div class="ch-title">Koszty bieżącego miesiąca</div><div class="ch-sub">Edycja kosztów aktualizuje rozliczenia i raporty</div></div>
+        <button class="tb-btn tb-primary" id="dashboard-add-expense">Dodaj koszt</button>
+      </div>
+      <div class="t-fluid">${
+        expenses.length
+          ? `<table class="t"><thead><tr><th>Data</th><th>Nieruchomość</th><th>Kategoria / opis</th><th>Kwota</th><th>Akcje</th></tr></thead><tbody>${expenses
+              .map(
+                (expense) => `<tr>
+        <td>${fmtDate(expense.date)}</td><td>${escapeHtml(expense.property_name || 'Ogólne')}</td>
+        <td>${escapeHtml(costCategoryLabel(expense.category))}<div class="t-sub">${escapeHtml(expense.description || '')}${expense.present ? '' : ' · wyłączony w tym miesiącu'}</div></td>
+        <td class="mono">${fmtPLN(expense.amount)} zł</td><td>${expenseActionsHtml(expense)}</td>
+      </tr>`,
+              )
+              .join('')}</tbody></table>`
+          : emptyState('Brak kosztów w tym okresie.')
+      }</div>
+    </div>
+
     <div class="gc">
       <div class="ch"><div><div class="ch-title">Rozliczenie ${escapeHtml(periodLabel(State.period))}</div><div class="ch-sub">automatyczne — z zatwierdzonych wpłat i kosztów</div></div></div>
       <div class="settle-grid">
@@ -1575,10 +1610,44 @@ async function renderDashboard(root) {
     </div>`;
 
   document.getElementById('add-payment').onclick = () => editPayment(null);
+  document.getElementById('dashboard-add-expense').onclick = () => editExpense(null);
+  document.getElementById('dashboard-tax').onclick = async () => {
+    const settings = await Api.get('/settings');
+    formModal({
+      title: 'Edytuj podatek',
+      fields: [
+        { name: 'tax.rate', label: 'Stawka ryczałtu [%]', type: 'number', step: '0.01' },
+        {
+          name: 'tax.koscielna',
+          label: 'Dodatkowy podatek mies. [PLN]',
+          type: 'number',
+          step: '0.01',
+          hint: 'Ustawienia wspólne dla wszystkich okresów, tak jak w zakładce Ustawienia.',
+        },
+      ],
+      initial: settings,
+      onSubmit: async (body) => {
+        await Api.put('/settings', body);
+        toast('Zaktualizowano podatek');
+        await render({ preserveScroll: true });
+      },
+    });
+  };
+  for (const [kind, edit] of Object.entries({
+    unit: editUnit,
+    property: editProperty,
+    tenant: editTenant,
+    contract: editContract,
+  })) {
+    root.querySelectorAll(`[data-dashboard-${kind}]`).forEach((button) => {
+      button.onclick = () => edit(Number(button.getAttribute(`data-dashboard-${kind}`)));
+    });
+  }
   const gen = document.getElementById('gen-month');
   if (gen) gen.onclick = () => doGenerateMonth();
   bindGoButtons();
   bindPaymentChecks();
+  bindDashboardPaymentEdits(root, d.current_payments);
   bindApproveMonth();
   bindAttentionActions();
 
@@ -1718,19 +1787,21 @@ function bindGoButtons() {
 }
 
 // ═══════════════════════ PŁATNOŚCI ═══════════════════════
-function paymentsTable(rows, withActions) {
+function paymentsTable(rows, withActions, inlineEdit = false) {
   if (!rows || !rows.length) return emptyState('Brak płatności w tym okresie.');
   return `
-    <table class="t">
+    <table class="t${inlineEdit ? ' dashboard-payments' : ''}">
       <thead><tr>
         <th style="width:40px;text-align:center">✓</th>
         <th>Najemca</th><th>Lokal</th><th>Status</th><th>Termin</th>
-        <th>Wpłata</th><th>Czynsz</th><th>Media</th><th>Kara</th><th>Razem bez kar</th>
+        <th>Data wpłaty</th><th>Wpłacono bez kar</th><th>Czynsz</th><th>Media</th><th>Inne</th><th>Kara</th><th>Razem bez kar</th>
         ${withActions ? '<th></th>' : ''}
       </tr></thead>
-      <tbody>${rows.map((p) => paymentRow(p, withActions)).join('')}</tbody>
+      <tbody>${rows.map((p) => paymentRow(p, withActions, inlineEdit)).join('')}</tbody>
       <tfoot><tr>
-        <td colspan="${withActions ? 9 : 9}" style="font-size:13px">Suma</td>
+        <td colspan="6" style="font-size:13px">Suma</td>
+        <td class="mono-e">${fmtPLN(rows.reduce((s, r) => s + (r.total_paid || 0), 0))} zł</td>
+        <td colspan="4"></td>
         <td class="mono-e" style="font-size:13px">${fmtPLN(rows.reduce((s, r) => s + paymentExpectedTotal(r), 0))} zł</td>
         ${withActions ? '<td></td>' : ''}
       </tr></tfoot>
@@ -1741,11 +1812,15 @@ function paymentExpectedTotal(p) {
   return (p.rent_amount || 0) + (p.media_amount || 0) + (p.other_amount || 0);
 }
 
-function paymentRow(p, withActions) {
+function paymentRow(p, withActions, inlineEdit = false) {
   const st = STATUS_CHIP[p.status] || STATUS_CHIP.pending;
   const isPaid = p.status === 'paid';
   const total = paymentExpectedTotal(p);
   const lateBalance = Math.max(0, (p.late_fee_amount || 0) - (p.late_fee_paid || 0));
+  const editable = (field, label, content) =>
+    inlineEdit
+      ? `<button type="button" class="dashboard-cell-edit" data-payment-edit="${p.id}" data-field="${field}" aria-label="Edytuj ${label}">${content}<span aria-hidden="true"> ✎</span></button>`
+      : content;
   return `
     <tr>
       <td style="text-align:center">
@@ -1755,12 +1830,14 @@ function paymentRow(p, withActions) {
         <div class="t-tenant">${avatar(p.tenant_name)}<div><div class="t-name">${escapeHtml(p.tenant_name || '—')}</div><div class="t-sub">${escapeHtml(p.property_name || '—')}</div></div></div>
       </td>
       <td class="mono">${escapeHtml(p.unit_code || p.unit_name || '—')}</td>
-      <td><span class="chip ${st.cls}"><svg viewBox="0 0 24 24">${st.icon}</svg>${st.label}</span></td>
-      <td class="mono">${fmtDateShort(p.due_date)}</td>
-      <td class="mono${p.paid_date ? '-e' : ''}">${p.paid_date ? fmtDateShort(p.paid_date) : '—'}</td>
-      <td class="mono">${fmtPLN(p.rent_amount)} zł</td>
-      <td class="mono">${fmtPLN(p.media_amount)} zł</td>
-      <td class="mono${lateBalance > 0 ? '-r' : p.late_fee_amount ? '-a' : ''}">${p.late_fee_amount ? fmtPLN(p.late_fee_amount) + ' zł' : '—'}</td>
+      <td>${editable('status', 'status', `<span class="chip ${st.cls}"><svg viewBox="0 0 24 24">${st.icon}</svg>${st.label}</span>`)}</td>
+      <td class="mono">${editable('due_date', 'termin', fmtDateShort(p.due_date))}</td>
+      <td class="mono${p.paid_date ? '-e' : ''}">${editable('paid_date', 'datę wpłaty', p.paid_date ? fmtDateShort(p.paid_date) : '—')}</td>
+      <td class="mono-e">${editable('total_paid', 'wpłaconą kwotę', fmtPLN(p.total_paid) + ' zł')}</td>
+      <td class="mono">${editable('rent_amount', 'czynsz', fmtPLN(p.rent_amount) + ' zł')}</td>
+      <td class="mono">${editable('media_amount', 'media', fmtPLN(p.media_amount) + ' zł')}</td>
+      <td class="mono">${editable('other_amount', 'inne opłaty', fmtPLN(p.other_amount) + ' zł')}</td>
+      <td class="mono${lateBalance > 0 ? '-r' : p.late_fee_amount ? '-a' : ''}">${editable('late_fee_amount', 'karę', p.late_fee_amount ? fmtPLN(p.late_fee_amount) + ' zł' : '—')}</td>
       <td class="mono-e">${fmtPLN(total)} zł</td>
       ${
         withActions
@@ -1771,6 +1848,96 @@ function paymentRow(p, withActions) {
           : ''
       }
     </tr>`;
+}
+
+function bindDashboardPaymentEdits(root, payments) {
+  let cancelActive;
+  let saving = false;
+  root.querySelectorAll('[data-payment-edit]').forEach((button) => {
+    button.onclick = () => {
+      if (saving) return;
+      if (cancelActive) cancelActive();
+      const payment = payments.find((row) => row.id === Number(button.dataset.paymentEdit));
+      const field = button.dataset.field;
+      const editor = document.createElement('form');
+      editor.className = 'dashboard-cell-form';
+      const date = field.endsWith('_date');
+      editor.innerHTML = `${
+        field === 'status'
+          ? `<select name="value">${Object.entries(STATUS_CHIP)
+              .map(([value, status]) => `<option value="${value}">${status.label}</option>`)
+              .join('')}</select>`
+          : `<input name="value" type="${date ? 'date' : 'number'}" ${date ? '' : 'min="0" step="0.01" required'}>`
+      }
+        <div class="dashboard-cell-actions"><button class="tb-btn tb-primary" type="submit">Zapisz</button><button class="tb-btn tb-ghost" type="button">Anuluj</button></div>
+        <div class="hint" role="status"></div>`;
+      const input = editor.elements.value;
+      input.setAttribute('aria-label', button.getAttribute('aria-label'));
+      input.value = payment[field] ?? '';
+      if (field === 'total_paid')
+        editor.querySelector('[role="status"]').textContent =
+          'Status zostanie dopasowany do wpłaconej kwoty.';
+      button.hidden = true;
+      button.after(editor);
+      const cancel = () => {
+        editor.remove();
+        button.hidden = false;
+        cancelActive = null;
+        button.focus();
+      };
+      cancelActive = cancel;
+      editor.querySelector('[type="button"]').onclick = cancel;
+      editor.onkeydown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          cancel();
+        }
+      };
+      editor.onsubmit = async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        if (!editor.reportValidity()) return;
+        const tableScroll = button.closest('.dashboard-payments-scroll').scrollLeft;
+        const body = {
+          [field]: date ? input.value || null : field === 'status' ? input.value : Number(input.value),
+        };
+        if (field === 'due_date') body.due_day = input.value ? Number(input.value.slice(-2)) : null;
+        if (field === 'total_paid') {
+          body.status =
+            body.total_paid > 0
+              ? body.total_paid >= paymentExpectedTotal(payment)
+                ? 'paid'
+                : 'partial'
+              : payment.due_date && payment.due_date < todayISO()
+                ? 'overdue'
+                : 'pending';
+        }
+        editor.querySelectorAll('button, input, select').forEach((el) => {
+          el.disabled = true;
+        });
+        cancelActive = null;
+        saving = true;
+        try {
+          await Api.put(`/payments/${payment.id}`, body);
+          toast('Zapisano zmianę płatności');
+          await render({ preserveScroll: true });
+          const table = root.querySelector('.dashboard-payments-scroll');
+          if (table) table.scrollLeft = tableScroll;
+          root
+            .querySelector(`[data-payment-edit="${payment.id}"][data-field="${field}"]`)
+            ?.focus({ preventScroll: true });
+        } catch (error) {
+          saving = false;
+          editor.querySelectorAll('button, input, select').forEach((el) => {
+            el.disabled = false;
+          });
+          editor.querySelector('[role="status"]').textContent = error.message || 'Błąd zapisu';
+          cancelActive = cancel;
+        }
+      };
+      input.focus();
+    };
+  });
 }
 
 function bindPaymentChecks() {
@@ -2068,7 +2235,7 @@ window.editPayment = async function (id) {
       if (id) await Api.put(`/payments/${id}`, b);
       else await Api.post('/payments', b);
       toast(id ? 'Zaktualizowano' : 'Dodano płatność');
-      render();
+      await render({ preserveScroll: true });
     },
   });
 };

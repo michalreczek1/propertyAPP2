@@ -1277,6 +1277,7 @@ html {
 }
 .occ-unit {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 9px 12px;
@@ -1284,6 +1285,77 @@ html {
   border: 1px solid var(--border);
   border-radius: 9px;
   gap: 8px;
+}
+.dashboard-unit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-basis: 100%;
+}
+.dashboard-unit-actions .tb-btn {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.dashboard-edit-hint {
+  padding: 12px 20px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.dashboard-cell-edit {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px dashed var(--border);
+  padding: 6px 2px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dashboard-payments-scroll {
+  overflow-x: auto;
+}
+@media (min-width: 721px) {
+  .dashboard-payments {
+    min-width: 1350px;
+  }
+  .dashboard-payments .t-tenant {
+    min-width: 160px;
+  }
+  .dashboard-payments .t-name,
+  .dashboard-payments .t-sub {
+    max-width: 180px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.dashboard-cell-edit:hover,
+.dashboard-cell-edit:focus-visible {
+  background: var(--violet-l);
+  outline: 1px solid var(--violet);
+  border-radius: 4px;
+}
+.dashboard-cell-edit span[aria-hidden] {
+  color: var(--t3);
+  font-size: 11px;
+}
+.dashboard-cell-form {
+  min-width: 165px;
+  display: grid;
+  gap: 6px;
+}
+.dashboard-cell-form input,
+.dashboard-cell-form select {
+  width: 100%;
+  min-width: 0;
+}
+.dashboard-cell-actions {
+  display: flex;
+  gap: 4px;
+}
+.dashboard-cell-actions .tb-btn {
+  padding: 5px 8px;
+  font-size: 12px;
 }
 .ou-room {
   font-size: 10px;
@@ -4357,6 +4429,9 @@ select.slim {
   .t-responsive td[data-label='Kara'],
   .t-responsive td[data-label='Pozostało'] {
     display: none;
+  }
+  .t-responsive.dashboard-payments td[data-label] {
+    display: grid;
   }
   .ou-room,
   .oms-lbl {
