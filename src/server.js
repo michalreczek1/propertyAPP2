@@ -71,6 +71,7 @@ app.use('/api/expenses', require('./routes/expenses'));
 app.use('/api/tasks', require('./routes/tasks'));
 app.use('/api/documents', require('./routes/documents'));
 app.use('/api/settings', require('./routes/settings'));
+app.use('/api/onboarding', require('./routes/onboarding'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/assistant', require('./routes/assistant'));

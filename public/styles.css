@@ -708,6 +708,74 @@ html {
   color: var(--t3);
   line-height: 1.5;
 }
+.onboarding-intro {
+  padding: 18px 24px 0;
+}
+.onboarding-intro h2 {
+  margin: 18px 0 8px;
+  font-size: 19px;
+  color: var(--t1);
+}
+.onboarding-intro h2:focus {
+  outline: none;
+}
+.onboarding-error:empty,
+.onboarding-modal #onboarding-form:empty {
+  display: none;
+}
+.onboarding-intro p {
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.onboarding-intro .onboarding-resume {
+  color: var(--t3);
+  font-size: 12px;
+}
+.onboarding-progress {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.onboarding-progress li {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--t3);
+  font-size: 11px;
+}
+.onboarding-progress .current {
+  color: var(--violet);
+  background: var(--violet-l);
+  border-color: var(--violet);
+}
+.onboarding-progress .done {
+  color: var(--emerald);
+}
+.onboarding-error {
+  padding: 0 24px 16px;
+  color: var(--rose);
+  font-size: 13px;
+}
+.onboarding-modal .modal-ft {
+  flex-wrap: wrap;
+}
+.onboarding-summary {
+  padding-left: 20px;
+  color: var(--t2);
+  line-height: 1.8;
+}
+@media (max-width: 480px) {
+  .onboarding-progress {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .onboarding-intro {
+    padding: 16px 18px 0;
+  }
+}
 .dashboard-cell-edit {
   cursor: pointer;
 }

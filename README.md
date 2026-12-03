@@ -18,6 +18,13 @@ ignored private note.
 
 ## User accounts
 
+New regular accounts with no rental data are guided through a first setup wizard:
+property, unit/room, tenant, contract and the first month's payment schedule.
+Tenant, contract and payment steps can be skipped. Completed steps are saved per
+account; use Account → Setup wizard (Konto → Kreator konfiguracji) to resume later.
+Existing accounts with data keep their usual dashboard. The wizard uses the same
+permissions and save rules as the regular forms. Generated payments start as pending.
+
 An administrator can create users in the app. Self-registration is available when
 `APP_REGISTRATION_ENABLED=1` is set on the server together with `RESEND_API_KEY`,
 `RESEND_FROM_EMAIL`, `TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY`. It is disabled by

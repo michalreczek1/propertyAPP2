@@ -16,6 +16,7 @@ const AUDITED_RESOURCES = new Set([
   'banking',
   'automations',
   'settings',
+  'onboarding',
   'admin',
   'notifications',
 ]);

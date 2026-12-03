@@ -583,6 +583,8 @@ async function main() {
   expect(freshLogin.ok, `re-login after password change failed: ${freshLogin.status}`);
   cookie = freshLogin.headers.get('set-cookie');
 
+  await require('./onboarding-ui-test')(base, cookie);
+
   const users = await fetch(base + '/api/admin/users', { headers: { Cookie: cookie } });
   expect(users.ok, `admin users list failed: ${users.status}`);
 
