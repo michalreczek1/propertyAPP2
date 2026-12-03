@@ -31,7 +31,7 @@ router.get('/', (req, res) => {
   const occUnits = db
     .prepare(
       `
-    SELECT u.id, u.name AS unit_name, u.code, p.name AS property_name,
+    SELECT u.id, u.property_id, t.id AS tenant_id, u.name AS unit_name, u.code, p.name AS property_name,
            t.name AS tenant_name, u.base_rent + u.base_media AS monthly
     FROM units u
     JOIN properties p ON p.id = u.property_id

@@ -1400,12 +1400,9 @@ function chartBaseOpts(extra = {}) {
 
 // ═══════════════════════ DASHBOARD ═══════════════════════
 async function renderDashboard(root) {
-  const [d, attention, units, contracts, expenses] = await Promise.all([
+  const [d, attention] = await Promise.all([
     Api.get(`/dashboard?period=${State.period}`),
     Api.get(`/assistant/attention?period=${State.period}`).catch(() => null),
-    Api.get('/units'),
-    Api.get('/contracts'),
-    Api.get(`/expenses?period=${State.period}&include_owner=1`),
   ]);
   const r = d.revenue,
     e = d.expenses,
@@ -1460,15 +1457,14 @@ async function renderDashboard(root) {
       <div class="kpi-sm">
         <div class="ks-icon ki-r"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
         <div class="ks-label">Media + czynsz w kosztach</div>
-        <div class="ks-val">${fmtPLN(mediaCosts)}<span class="ks-unit">PLN</span></div>
+        <div class="ks-val dashboard-cell-edit" role="button" tabindex="0" data-dashboard-costs="media" aria-label="Edytuj koszty mediów i czynszu">${fmtPLN(mediaCosts)}<span class="ks-unit">PLN</span></div>
         <div class="ks-delta delta-n">czynsz + prąd + internet</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-v"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg></div>
         <div class="ks-label">Podatek</div>
-        <div class="ks-val">${fmtPLN(t.podatek_suma || 0)}<span class="ks-unit">PLN</span></div>
+        <div class="ks-val dashboard-cell-edit" id="dashboard-tax" role="button" tabindex="0" aria-label="Edytuj podatek">${fmtPLN(t.podatek_suma || 0)}<span class="ks-unit">PLN</span></div>
         <div class="ks-delta delta-n">${t.rate || 0}% × ${fmtPLN(r.rent_paid || 0)} zł czynszu</div>
-        <button class="tb-btn tb-ghost" id="dashboard-tax">Edytuj podatek</button>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-c"><svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/></svg></div>
@@ -1492,8 +1488,7 @@ async function renderDashboard(root) {
           noPayments
             ? `<div style="padding:24px">${emptyState('Brak płatności w tym okresie.', 'Kliknij „Generuj raport" w banerze powyżej.')}</div>`
             : `
-        <div class="dashboard-edit-hint">Kliknij kwotę, datę lub status, aby poprawić je w tabeli. Przycisk Edytuj otwiera wszystkie dane płatności.</div>
-        <div class="t-fluid dashboard-payments-scroll">${paymentsTable(d.current_payments, true, true)}</div>`
+        <div class="t-fluid">${paymentsTable(d.current_payments, false, true)}</div>`
         }
       </div>
 
@@ -1508,27 +1503,16 @@ async function renderDashboard(root) {
             <div class="oms"><div class="oms-val" style="color:var(--t4)">${occ.vacant}</div><div class="oms-lbl">Wolne</div></div>
           </div>
           <div class="occ-units">
-            ${units
+            ${(d.units || [])
+              .slice(0, 7)
               .map(
                 (u) => `
               <div class="occ-unit">
                 <div style="min-width:0;flex:1">
-                  <div class="ou-room">${escapeHtml(u.property_name || '—')} · ${escapeHtml(u.code || u.name || '')}</div>
-                  <div class="ou-name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.tenant_name || '— wolne —')}</div>
+                  <div class="ou-room dashboard-cell-edit" role="button" tabindex="0" data-dashboard-property="${u.property_id}" aria-label="Edytuj nieruchomość">${escapeHtml(u.property_name || '—')} · ${escapeHtml(u.code || u.unit_name || '')}</div>
+                  <div class="ou-name${u.tenant_id ? ' dashboard-cell-edit' : ''}" ${u.tenant_id ? `role="button" tabindex="0" data-dashboard-tenant="${u.tenant_id}" aria-label="Edytuj najemcę"` : ''} style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.tenant_name || '— wolne —')}</div>
                 </div>
-                <div class="ou-rent">${fmtPLN((u.base_rent || 0) + (u.base_media || 0))} zł</div>
-                <div class="dashboard-unit-actions">
-                  <button class="tb-btn tb-ghost" data-dashboard-unit="${u.id}">Lokal</button>
-                  <button class="tb-btn tb-ghost" data-dashboard-property="${u.property_id}">Nieruchomość</button>
-                  ${u.tenant_id ? `<button class="tb-btn tb-ghost" data-dashboard-tenant="${u.tenant_id}">Najemca</button>` : ''}
-                  ${contracts
-                    .filter((c) => c.unit_id === u.id && c.status === 'active')
-                    .map(
-                      (c) =>
-                        `<button class="tb-btn tb-ghost" data-dashboard-contract="${c.id}">Umowa</button>`,
-                    )
-                    .join('')}
-                </div>
+                <div class="ou-rent dashboard-cell-edit" role="button" tabindex="0" data-dashboard-unit="${u.id}" aria-label="Edytuj lokal">${fmtPLN(u.monthly || 0)} zł</div>
               </div>`,
               )
               .join('')}
@@ -1580,30 +1564,11 @@ async function renderDashboard(root) {
       </div>
     </div>
 
-    <div class="gc" id="dashboard-costs">
-      <div class="ch"><div><div class="ch-title">Koszty bieżącego miesiąca</div><div class="ch-sub">Edycja kosztów aktualizuje rozliczenia i raporty</div></div>
-        <button class="tb-btn tb-primary" id="dashboard-add-expense">Dodaj koszt</button>
-      </div>
-      <div class="t-fluid">${
-        expenses.length
-          ? `<table class="t"><thead><tr><th>Data</th><th>Nieruchomość</th><th>Kategoria / opis</th><th>Kwota</th><th>Akcje</th></tr></thead><tbody>${expenses
-              .map(
-                (expense) => `<tr>
-        <td>${fmtDate(expense.date)}</td><td>${escapeHtml(expense.property_name || 'Ogólne')}</td>
-        <td>${escapeHtml(costCategoryLabel(expense.category))}<div class="t-sub">${escapeHtml(expense.description || '')}${expense.present ? '' : ' · wyłączony w tym miesiącu'}</div></td>
-        <td class="mono">${fmtPLN(expense.amount)} zł</td><td>${expenseActionsHtml(expense)}</td>
-      </tr>`,
-              )
-              .join('')}</tbody></table>`
-          : emptyState('Brak kosztów w tym okresie.')
-      }</div>
-    </div>
-
     <div class="gc">
       <div class="ch"><div><div class="ch-title">Rozliczenie ${escapeHtml(periodLabel(State.period))}</div><div class="ch-sub">automatyczne — z zatwierdzonych wpłat i kosztów</div></div></div>
       <div class="settle-grid">
         <div class="settle-cell"><div class="settle-lbl">Przychody (zatwierdzone)</div><div class="settle-val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</div><div class="settle-sub">z ${fmtPLN(r.expected || 0)} oczekiwanych</div></div>
-        <div class="settle-cell"><div class="settle-lbl">Koszty</div><div class="settle-val" style="color:var(--rose)">− ${fmtPLN(e.total)} zł</div><div class="settle-sub">${e.by_category && e.by_category.length ? `${e.by_category.length} kategorii` : 'brak wpisów'}</div></div>
+        <div class="settle-cell"><div class="settle-lbl">Koszty</div><div class="settle-val dashboard-cell-edit" role="button" tabindex="0" data-dashboard-costs="all" aria-label="Edytuj koszty miesiąca" style="color:var(--rose)">− ${fmtPLN(e.total)} zł</div><div class="settle-sub">${e.by_category && e.by_category.length ? `${e.by_category.length} kategorii` : 'brak wpisów'}</div></div>
         <div class="settle-cell"><div class="settle-lbl">Podatek (ryczałt)</div><div class="settle-val" style="color:var(--rose)">− ${fmtPLN(t.podatek_suma || 0)} zł</div><div class="settle-sub">${t.rate || 0}% × czynsz ${fmtPLN(r.rent_paid || 0)} zł${(t.podatek_koscielna || 0) > 0 ? ` + ${fmtPLN(t.podatek_koscielna)} zł stałe` : ''}</div></div>
         <div class="settle-cell"><div class="settle-lbl">Netto właściciel</div><div class="settle-val" style="color:var(--emerald);font-size:26px">${fmtPLN(owner)} zł</div><div class="settle-sub">do wypłaty</div></div>
       </div>
@@ -1611,7 +1576,30 @@ async function renderDashboard(root) {
 
   document.getElementById('add-payment').onclick = () => editPayment(null);
   document.getElementById('dashboard-revenue').onclick = () => openRevenueSummary(d);
-  document.getElementById('dashboard-add-expense').onclick = () => editExpense(null);
+  root.querySelectorAll('[data-dashboard-costs]').forEach((element) => {
+    element.onclick = async () => {
+      const costs = await Api.get(`/expenses?period=${d.period}&include_owner=1`);
+      const rows = costs.filter(
+        (row) =>
+          element.dataset.dashboardCosts === 'all' || ['czynsz', 'prad', 'internet'].includes(row.category),
+      );
+      const dialog = modal({
+        title: `Koszty: ${d.period_label}`,
+        body: rows.length
+          ? `<div class="alert-list">${rows.map((row, index) => `<button type="button" class="tb-btn tb-ghost" data-cost-index="${index}">${escapeHtml(row.property_name || 'Ogólne')} · ${escapeHtml(costCategoryLabel(row.category))} · ${fmtPLN2(row.amount)} zł</button>`).join('')}</div>`
+          : emptyState('Brak kosztów w tym okresie.'),
+      });
+      dialog.root.querySelectorAll('[data-cost-index]').forEach((button) => {
+        button.onclick = () => {
+          const row = rows[Number(button.dataset.costIndex)];
+          dialog.close();
+          if (!row.system) editExpense(row.id);
+          else if (row.category === 'kredyt') editOwnerMortgageCost(d.period, row.property_id);
+          else editOwnerManagementCost(d.period);
+        };
+      });
+    };
+  });
   document.getElementById('dashboard-tax').onclick = async () => {
     const settings = await Api.get('/settings');
     formModal({
@@ -1634,16 +1622,22 @@ async function renderDashboard(root) {
       },
     });
   };
-  for (const [kind, edit] of Object.entries({
-    unit: editUnit,
-    property: editProperty,
-    tenant: editTenant,
-    contract: editContract,
-  })) {
-    root.querySelectorAll(`[data-dashboard-${kind}]`).forEach((button) => {
-      button.onclick = () => edit(Number(button.getAttribute(`data-dashboard-${kind}`)));
+  for (const [kind, edit] of Object.entries({ unit: editUnit, property: editProperty, tenant: editTenant })) {
+    root.querySelectorAll(`[data-dashboard-${kind}]`).forEach((element) => {
+      element.onclick = () => edit(Number(element.getAttribute(`data-dashboard-${kind}`)));
     });
   }
+  root.querySelectorAll('[data-payment-details]').forEach((element) => {
+    element.onclick = () => editPayment(Number(element.dataset.paymentDetails));
+  });
+  root.querySelectorAll('.dashboard-cell-edit[role="button"]').forEach((element) => {
+    element.onkeydown = (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        element.click();
+      }
+    };
+  });
   const gen = document.getElementById('gen-month');
   if (gen) gen.onclick = () => doGenerateMonth();
   bindGoButtons();
@@ -1829,18 +1823,16 @@ function bindGoButtons() {
 function paymentsTable(rows, withActions, inlineEdit = false) {
   if (!rows || !rows.length) return emptyState('Brak płatności w tym okresie.');
   return `
-    <table class="t${inlineEdit ? ' dashboard-payments' : ''}">
+    <table class="t">
       <thead><tr>
         <th style="width:40px;text-align:center">✓</th>
         <th>Najemca</th><th>Lokal</th><th>Status</th><th>Termin</th>
-        <th>Data wpłaty</th><th>Wpłacono bez kar</th><th>Czynsz</th><th>Media</th><th>Inne</th><th>Kara</th><th>Razem bez kar</th>
+        <th>Wpłata</th><th>Czynsz</th><th>Media</th><th>Kara</th><th>Razem bez kar</th>
         ${withActions ? '<th></th>' : ''}
       </tr></thead>
       <tbody>${rows.map((p) => paymentRow(p, withActions, inlineEdit)).join('')}</tbody>
       <tfoot><tr>
-        <td colspan="6" style="font-size:13px">Suma</td>
-        <td class="mono-e">${fmtPLN(rows.reduce((s, r) => s + (r.total_paid || 0), 0))} zł</td>
-        <td colspan="4"></td>
+        <td colspan="${withActions ? 9 : 9}" style="font-size:13px">Suma</td>
         <td class="mono-e" style="font-size:13px">${fmtPLN(rows.reduce((s, r) => s + paymentExpectedTotal(r), 0))} zł</td>
         ${withActions ? '<td></td>' : ''}
       </tr></tfoot>
@@ -1858,7 +1850,7 @@ function paymentRow(p, withActions, inlineEdit = false) {
   const lateBalance = Math.max(0, (p.late_fee_amount || 0) - (p.late_fee_paid || 0));
   const editable = (field, label, content) =>
     inlineEdit
-      ? `<button type="button" class="dashboard-cell-edit" data-payment-edit="${p.id}" data-field="${field}" aria-label="Edytuj ${label}">${content}<span aria-hidden="true"> ✎</span></button>`
+      ? `<span role="button" tabindex="0" class="dashboard-cell-edit" data-payment-edit="${p.id}" data-field="${field}" aria-label="Edytuj ${label}">${content}</span>`
       : content;
   return `
     <tr>
@@ -1866,18 +1858,16 @@ function paymentRow(p, withActions, inlineEdit = false) {
         <input type="checkbox" class="pay-chk" data-pay-id="${p.id}" ${isPaid ? 'checked' : ''} title="Zatwierdź wpłatę">
       </td>
       <td>
-        <div class="t-tenant">${avatar(p.tenant_name)}<div><div class="t-name">${escapeHtml(p.tenant_name || '—')}</div><div class="t-sub">${escapeHtml(p.property_name || '—')}</div></div></div>
+        <div class="t-tenant">${avatar(p.tenant_name)}<div><div class="t-name${inlineEdit && p.tenant_id ? ' dashboard-cell-edit' : ''}" ${inlineEdit && p.tenant_id ? `role="button" tabindex="0" data-dashboard-tenant="${p.tenant_id}" aria-label="Edytuj najemcę"` : ''}>${escapeHtml(p.tenant_name || '—')}</div><div class="t-sub">${escapeHtml(p.property_name || '—')}</div></div></div>
       </td>
-      <td class="mono">${escapeHtml(p.unit_code || p.unit_name || '—')}</td>
+      <td class="mono${inlineEdit && p.unit_id ? ' dashboard-cell-edit' : ''}" ${inlineEdit && p.unit_id ? `role="button" tabindex="0" data-dashboard-unit="${p.unit_id}" aria-label="Edytuj lokal"` : ''}>${escapeHtml(p.unit_code || p.unit_name || '—')}</td>
       <td>${editable('status', 'status', `<span class="chip ${st.cls}"><svg viewBox="0 0 24 24">${st.icon}</svg>${st.label}</span>`)}</td>
       <td class="mono">${editable('due_date', 'termin', fmtDateShort(p.due_date))}</td>
       <td class="mono${p.paid_date ? '-e' : ''}">${editable('paid_date', 'datę wpłaty', p.paid_date ? fmtDateShort(p.paid_date) : '—')}</td>
-      <td class="mono-e">${editable('total_paid', 'wpłaconą kwotę', fmtPLN(p.total_paid) + ' zł')}</td>
       <td class="mono">${editable('rent_amount', 'czynsz', fmtPLN(p.rent_amount) + ' zł')}</td>
       <td class="mono">${editable('media_amount', 'media', fmtPLN(p.media_amount) + ' zł')}</td>
-      <td class="mono">${editable('other_amount', 'inne opłaty', fmtPLN(p.other_amount) + ' zł')}</td>
       <td class="mono${lateBalance > 0 ? '-r' : p.late_fee_amount ? '-a' : ''}">${editable('late_fee_amount', 'karę', p.late_fee_amount ? fmtPLN(p.late_fee_amount) + ' zł' : '—')}</td>
-      <td class="mono-e">${fmtPLN(total)} zł</td>
+      <td class="mono-e">${inlineEdit ? `<span role="button" tabindex="0" class="dashboard-cell-edit" data-payment-details="${p.id}" aria-label="Edytuj płatność">${fmtPLN(total)} zł</span>` : fmtPLN(total) + ' zł'}</td>
       ${
         withActions
           ? `<td><div style="display:flex;gap:4px">
@@ -1936,7 +1926,6 @@ function bindDashboardPaymentEdits(root, payments) {
         event.preventDefault();
         if (saving) return;
         if (!editor.reportValidity()) return;
-        const tableScroll = button.closest('.dashboard-payments-scroll').scrollLeft;
         const body = {
           [field]: date ? input.value || null : field === 'status' ? input.value : Number(input.value),
         };
@@ -1960,8 +1949,6 @@ function bindDashboardPaymentEdits(root, payments) {
           await Api.put(`/payments/${payment.id}`, body);
           toast('Zapisano zmianę płatności');
           await render({ preserveScroll: true });
-          const table = root.querySelector('.dashboard-payments-scroll');
-          if (table) table.scrollLeft = tableScroll;
           root
             .querySelector(`[data-payment-edit="${payment.id}"][data-field="${field}"]`)
             ?.focus({ preventScroll: true });
