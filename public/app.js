@@ -37,9 +37,9 @@ const PL_MONTHS_FULL_TITLE = [
 const AV_PALETTE = [
   ['rgba(16,185,129,0.15)', '#10b981'],
   ['rgba(6,182,212,0.15)', '#06b6d4'],
-  ['rgba(139,92,246,0.15)', '#8b5cf6'],
+  ['rgba(139,92,246,0.15)', '#a78bfa'],
   ['rgba(245,158,11,0.15)', '#f59e0b'],
-  ['rgba(244,63,94,0.15)', '#f43f5e'],
+  ['rgba(244,63,94,0.15)', '#fb7185'],
   ['rgba(34,211,238,0.15)', '#22d3ee'],
   ['rgba(167,139,250,0.15)', '#a78bfa'],
   ['rgba(52,211,153,0.15)', '#34d399'],
@@ -1717,7 +1717,7 @@ function refreshNavBadges() {
 // ─── CHART.JS DARK DEFAULTS ─────────────────────────────────────────
 if (window.Chart) {
   Chart.defaults.font.family = "'DM Sans', sans-serif";
-  Chart.defaults.color = '#5a5a8a';
+  Chart.defaults.color = '#9898cc';
   Chart.defaults.borderColor = 'rgba(255,255,255,0.05)';
 }
 function chartBaseOpts(extra = {}) {
@@ -1850,7 +1850,7 @@ async function renderDashboard(root) {
           ${occRingSvg(occ)}
           <div class="occ-mini-stats">
             <div class="oms"><div class="oms-val" style="color:var(--emerald)">${occ.rented}</div><div class="oms-lbl">Wynajęte</div></div>
-            <div class="oms"><div class="oms-val" style="color:var(--t4)">${occ.vacant}</div><div class="oms-lbl">Wolne</div></div>
+            <div class="oms"><div class="oms-val" style="color:var(--text-subtle)">${occ.vacant}</div><div class="oms-lbl">Wolne</div></div>
           </div>
           <div class="occ-units">
             ${(d.units || [])
@@ -2147,7 +2147,7 @@ function occRingSvg(occ) {
               stroke-linecap="round" transform="rotate(-90 55 55)"
               style="filter:drop-shadow(0 0 6px rgba(139,92,246,0.5))"/>
       <text x="55" y="50" text-anchor="middle" fill="#eeeeff" font-size="20" font-weight="700" font-family="JetBrains Mono,monospace">${rented}</text>
-      <text x="55" y="65" text-anchor="middle" fill="#5a5a8a" font-size="10" font-family="DM Sans,sans-serif" font-weight="500">lokali</text>
+      <text x="55" y="65" text-anchor="middle" fill="var(--text-muted)" font-size="10" font-family="DM Sans,sans-serif" font-weight="500">lokali</text>
     </svg>`;
 }
 
@@ -2535,7 +2535,7 @@ async function renderPayments(root) {
           <div class="ch"><div><div class="ch-title">Podsumowanie</div><div class="ch-sub">${escapeHtml(periodLabel(State.period))}</div></div></div>
           <div style="padding:16px 20px">
             <div class="summary-row"><span class="lbl">Przychody (zatwierdzone)</span><span class="val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</span></div>
-            <div class="summary-row"><span class="lbl">Oczekiwane bez kar</span><span class="val" style="color:var(--t3)">${fmtPLN(r.expected || 0)} zł</span></div>
+            <div class="summary-row"><span class="lbl">Oczekiwane bez kar</span><span class="val" style="color:var(--text-muted)">${fmtPLN(r.expected || 0)} zł</span></div>
             ${r.late_fee_expected || r.late_fee_balance ? `<div class="summary-row"><span class="lbl">Kary naliczone / do rozliczenia</span><span class="val" style="color:var(--rose)">${fmtPLN(r.late_fee_expected || 0)} zł / ${fmtPLN(r.late_fee_balance || 0)} zł</span></div>` : ''}
             <div class="summary-row"><span class="lbl">Podatek</span><span class="val" style="color:var(--rose)">− ${fmtPLN(t.podatek_suma || 0)} zł</span></div>
             ${dash && dash.expenses ? `<div class="summary-row"><span class="lbl">Koszty</span><span class="val" style="color:var(--rose)">− ${fmtPLN(dash.expenses.total || 0)} zł</span></div>` : ''}
@@ -3016,7 +3016,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
         </div>
         <div class="prop-detail">
           <div class="prop-detail-col">
-            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--t4);margin-bottom:14px">Finansowe (z umowy)</div>
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--text-subtle);margin-bottom:14px">Finansowe (z umowy)</div>
             <div class="prop-detail-grid">
               <div><div class="prop-detail-stat-lbl">Czynsz</div><div class="prop-detail-stat-val">${fmtPLN(rent)} zł</div></div>
               <div><div class="prop-detail-stat-lbl">Media</div><div class="prop-detail-stat-val">${fmtPLN(media)} zł</div></div>
@@ -3026,14 +3026,14 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
             </div>
           </div>
           <div class="prop-detail-col">
-            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--t4);margin-bottom:14px">Najemca</div>
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--text-subtle);margin-bottom:14px">Najemca</div>
             ${
               tenantName
                 ? `
               <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;min-width:0">
                 ${avatarLg(tenantName)}
                 <div style="flex:1;min-width:0;overflow:hidden"><div style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(tenantName)}</div>
-                  <div style="font-size:12px;color:var(--t4);margin-top:2px">${contractStatusState(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date).label}${terms?.end_date ? ` · umowa do ${fmtDate(terms.end_date)}` : ''}</div></div>
+                  <div style="font-size:12px;color:var(--text-subtle);margin-top:2px">${contractStatusState(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date).label}${terms?.end_date ? ` · umowa do ${fmtDate(terms.end_date)}` : ''}</div></div>
                 ${contractStatusChip(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date)}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -3043,7 +3043,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
                 <button class="tb-btn tb-ghost" onclick="tenantTurnover(${u.id}, ${c ? c.id : 'null'})" style="font-size:12px">Zmień najemcę</button>
                 <button class="tb-btn tb-ghost" onclick="editUnit(${u.id})" style="font-size:12px">Lokal</button>
               </div>`
-                : `<div style="color:var(--t4);font-style:italic">— lokal niewynajęty —</div>`
+                : `<div style="color:var(--text-subtle);font-style:italic">— lokal niewynajęty —</div>`
             }
             ${!tenantName && u ? `<div style="margin-top:14px"><button class="tb-btn tb-primary" onclick="tenantTurnover(${u.id}, null)" style="font-size:12px">Dodaj najemcę</button></div>` : ''}
           </div>
@@ -3078,7 +3078,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
         </div>
       </div>
       <div class="prop-detail-col" style="border-bottom:1px solid var(--border)">
-        <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--t4);margin-bottom:14px">Finansowe (z umów aktywnych)</div>
+        <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.7px;color:var(--text-subtle);margin-bottom:14px">Finansowe (z umów aktywnych)</div>
         <div class="prop-detail-grid">
           <div><div class="prop-detail-stat-lbl">Czynsz</div><div class="prop-detail-stat-val">${fmtPLN(totalRent)} zł</div></div>
           <div><div class="prop-detail-stat-lbl">Media</div><div class="prop-detail-stat-val">${fmtPLN(totalMedia)} zł</div></div>
@@ -3112,7 +3112,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
             const isWarn = status && ['Wygasa', 'Po terminie'].includes(status.label);
             return `<div class="rooms-row">
             <div class="rr-code">${escapeHtml(u.code || u.name || '—')}</div>
-            <div class="rr-tenant">${u.tenant_name ? `${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span>` : '<span style="color:var(--t4);font-style:italic">— wolny —</span>'}</div>
+            <div class="rr-tenant">${u.tenant_name ? `${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span>` : '<span style="color:var(--text-subtle);font-style:italic">— wolny —</span>'}</div>
             <div class="rr-col-status">${u.tenant_name && c ? contractStatusChip(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date) : chip('chip-n', 'Wolny')}</div>
             <div class="rr-num rr-col-rent">${fmtPLN(rent)} zł</div>
             <div class="rr-num rr-col-media">${fmtPLN(media)} zł</div>
@@ -3440,7 +3440,7 @@ async function renderTenants(root) {
         <button class="ftab ${!stProp ? 'on' : ''}" data-tp="">Wszystkie</button>
         ${props.map((p) => `<button class="ftab ${String(stProp) === String(p.id) ? 'on' : ''}" data-tp="${p.id}">${escapeHtml(p.name)}</button>`).join('')}
       </div>
-      <div style="margin-left:auto;font-size:12px;color:var(--t4)">${filtered.length} z ${tenants.length}</div>
+      <div style="margin-left:auto;font-size:12px;color:var(--text-subtle)">${filtered.length} z ${tenants.length}</div>
     </div>
 
     <div class="tenant-bento">
@@ -3750,10 +3750,10 @@ window.openSmsReminderPreview = async function (paymentId, tenantId) {
       body: `
         <div style="padding:22px 26px;display:flex;flex-direction:column;gap:14px">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;font-size:12px">
-            <div><span style="color:var(--t4)">Najemca:</span> <b>${escapeHtml(preview.tenant || '—')}</b></div>
-            <div><span style="color:var(--t4)">Lokal:</span> <b>${escapeHtml(preview.unit || '—')}</b></div>
-            <div><span style="color:var(--t4)">Okres:</span> <b class="mono">${escapeHtml(preview.period || '—')}</b></div>
-            <div><span style="color:var(--t4)">Numer:</span> <b class="mono">${escapeHtml(preview.phone || '—')}</b></div>
+            <div><span style="color:var(--text-subtle)">Najemca:</span> <b>${escapeHtml(preview.tenant || '—')}</b></div>
+            <div><span style="color:var(--text-subtle)">Lokal:</span> <b>${escapeHtml(preview.unit || '—')}</b></div>
+            <div><span style="color:var(--text-subtle)">Okres:</span> <b class="mono">${escapeHtml(preview.period || '—')}</b></div>
+            <div><span style="color:var(--text-subtle)">Numer:</span> <b class="mono">${escapeHtml(preview.phone || '—')}</b></div>
           </div>
           ${preview.test_mode ? `<div class="hint">Tryb testowy jest włączony: SMS pójdzie na numer testowy, nie na numer najemcy.</div>` : ''}
           ${preview.token_configured === false ? `<div class="hint" style="color:var(--rose)">Brak tokenu SMSPlanet po stronie serwera.</div>` : ''}
@@ -4198,16 +4198,16 @@ window.openTenantDetails = async function (id) {
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px">
         ${avatarLg(t.name)}
         <div style="flex:1"><div style="font-family:var(--display);font-size:18px;font-weight:700">${escapeHtml(t.name)}</div>
-          <div style="font-size:12px;color:var(--t3);margin-top:2px">${escapeHtml(t.property_name || '—')} · ${escapeHtml(t.unit_name || 'brak lokalu')}</div></div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${escapeHtml(t.property_name || '—')} · ${escapeHtml(t.unit_name || 'brak lokalu')}</div></div>
         ${chip(t.status === 'active' ? 'chip-e' : 'chip-n', t.status === 'active' ? 'Aktywny' : 'Historyczny', t.status === 'active')}
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;margin-bottom:20px">
-        <div><span style="color:var(--t4)">Telefon:</span> <span style="color:var(--t1)">${escapeHtml(t.phone || '—')}</span></div>
-        <div><span style="color:var(--t4)">Email:</span> <span style="color:var(--t1)">${escapeHtml(t.email || '—')}</span></div>
-        <div><span style="color:var(--t4)">SMS:</span> <span style="color:var(--t1)">${t.sms_disabled ? 'wyłączone' : t.sms_consent ? 'zgoda aktywna' : 'brak zgody'}</span></div>
-        <div><span style="color:var(--t4)">Czynsz mies.:</span> <span style="color:var(--emerald);font-family:var(--mono);font-weight:600">${fmtPLN(monthly)} zł</span></div>
-        <div><span style="color:var(--t4)">Umowa do:</span> <span style="color:var(--t1)">${fmtDate(t.contract_end)}</span></div>
-        ${t.notes ? `<div style="grid-column:span 2"><span style="color:var(--t4)">Notatka:</span> <span style="color:var(--t1)">${escapeHtml(t.notes)}</span></div>` : ''}
+        <div><span style="color:var(--text-subtle)">Telefon:</span> <span style="color:var(--t1)">${escapeHtml(t.phone || '—')}</span></div>
+        <div><span style="color:var(--text-subtle)">Email:</span> <span style="color:var(--t1)">${escapeHtml(t.email || '—')}</span></div>
+        <div><span style="color:var(--text-subtle)">SMS:</span> <span style="color:var(--t1)">${t.sms_disabled ? 'wyłączone' : t.sms_consent ? 'zgoda aktywna' : 'brak zgody'}</span></div>
+        <div><span style="color:var(--text-subtle)">Czynsz mies.:</span> <span style="color:var(--emerald);font-family:var(--mono);font-weight:600">${fmtPLN(monthly)} zł</span></div>
+        <div><span style="color:var(--text-subtle)">Umowa do:</span> <span style="color:var(--t1)">${fmtDate(t.contract_end)}</span></div>
+        ${t.notes ? `<div style="grid-column:span 2"><span style="color:var(--text-subtle)">Notatka:</span> <span style="color:var(--t1)">${escapeHtml(t.notes)}</span></div>` : ''}
       </div>
       <div class="tenant-detail-tabs" role="tablist"><button type="button" class="tenant-detail-tab active" id="td-documents-tab">Dokumenty najmu</button></div>
       <div id="td-rental-documents">${rentalDocumentsHtml(t)}</div>
@@ -4982,7 +4982,7 @@ async function renderReports(root) {
               return `<tr>
               <td class="mono-m">${String(i + 1).padStart(2, '0')}</td>
               <td><div style="font-weight:600;font-size:13px">${escapeHtml(u.property_name || '—')} ${u.unit_code ? '/ ' + escapeHtml(u.unit_code) : ''}</div></td>
-              <td>${u.tenant_name ? `<div class="t-tenant">${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span></div>` : '<span style="color:var(--t4)">— wolne —</span>'}</td>
+              <td>${u.tenant_name ? `<div class="t-tenant">${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span></div>` : '<span style="color:var(--text-subtle)">— wolne —</span>'}</td>
               <td class="mono">${fmtPLN(u.rent_amount)} zł</td>
               <td class="mono">${fmtPLN(u.media_amount)} zł</td>
               <td class="mono${u.other_amount ? '-a' : '-m'}">${u.other_amount ? fmtPLN(u.other_amount) + ' zł' : '—'}</td>
@@ -6195,7 +6195,7 @@ async function renderSettings(root) {
           <div class="hint">Token API: ${notificationSettings.token_configured ? 'skonfigurowany' : 'brak tokena'}. Zaznaczona symulacja sprawdza API bez fizycznej wysyłki SMS-a. Odznacz ją, zapisz i użyj „Wyślij SMS testowy”, aby dostać prawdziwą wiadomość. Zmienne w treści: {tenant}, {unit}, {property}, {period}, {due_date}, {amount}.</div>
         </div>
       </form>
-      <div id="sms-preview" style="padding:0 24px 16px;font-size:12px;color:var(--t3)"></div>
+      <div id="sms-preview" style="padding:0 24px 16px;font-size:12px;color:var(--text-muted)"></div>
       <div style="padding:0 24px 22px;overflow-x:auto">
         <table class="t">
           <thead><tr><th>Czas</th><th>Typ</th><th>Najemca</th><th>Lokal</th><th>Status</th><th>Próby</th><th>Treść</th><th>Błąd</th></tr></thead>
@@ -6285,8 +6285,8 @@ async function renderSettings(root) {
           <button class="tb-btn tb-ghost" id="btn-import-preview">Sprawdź import</button>
           <button class="tb-btn tb-primary" id="btn-do-import" ${importStatus.excel_import_enabled ? '' : 'disabled title="Import zapisu jest zablokowany na serwerze"'}>Importuj zapis</button>
         </div>
-        <div id="import-preview" style="margin-top:12px;font-size:12px;color:var(--t3)"></div>
-        <div style="margin-top:10px;font-size:11px;color:var(--t4)">
+        <div id="import-preview" style="margin-top:12px;font-size:12px;color:var(--text-muted)"></div>
+        <div style="margin-top:10px;font-size:11px;color:var(--text-subtle)">
           Najpierw uruchom sprawdzenie. Zapis importu ${importStatus.excel_import_enabled ? 'jest włączony' : 'jest zablokowany'} po stronie API.
         </div>
       </div>
@@ -6294,7 +6294,7 @@ async function renderSettings(root) {
 
     <div class="gc">
       <div class="ch"><div><div class="ch-title">Wersja i baza</div></div></div>
-      <div style="padding:18px 24px;font-size:12px;color:var(--t3);font-family:var(--mono)">
+      <div style="padding:18px 24px;font-size:12px;color:var(--text-muted);font-family:var(--mono)">
         <div>Frontend: PropertyApp Nova v1.0 (dark)</div>
         <div id="dbinfo">DB: ładowanie…</div>
       </div>
@@ -6591,7 +6591,7 @@ async function previewExcelImport(file) {
     target.innerHTML = `
       <div><b>Dry-run OK:</b> ${r.periods?.length || r.periods_count || r.periods || 0} okresów, ${r.payments || 0} płatności, ${r.uniqueTenants || 0} najemców.</div>
       <div>Częściowe: ${r.partialPayments || 0}, bez wpłat: ${r.unpaidPayments || 0}, pominięte nagłówki: ${r.missingHdr || 0}.</div>
-      ${sample ? `<div style="margin-top:4px;color:var(--t4)">${escapeHtml(sample)}</div>` : ''}
+      ${sample ? `<div style="margin-top:4px;color:var(--text-subtle)">${escapeHtml(sample)}</div>` : ''}
     `;
     toast('Dry-run importu OK');
   } catch (e) {

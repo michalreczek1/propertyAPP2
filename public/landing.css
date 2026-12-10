@@ -345,7 +345,7 @@ input:focus-visible {
 .account-foot {
   border-top: 1px solid #303052;
   padding: 13px 32px 18px;
-  color: #7777a6;
+  color: #9898cc;
   font-size: 12px;
 }
 .section {
@@ -581,7 +581,7 @@ input:focus-visible {
 }
 .site-footer {
   border-top: 1px solid #303052;
-  color: #7777a6;
+  color: #9898cc;
   font-size: 13px;
 }
 .site-footer .container {
@@ -678,4 +678,13 @@ input:focus-visible {
   html {
     scroll-behavior: auto;
   }
+}
+
+/* Text-only contrast corrections on the existing violet surfaces. */
+.primary-link:hover,
+.submit:hover {
+  color: #000;
+}
+.submit:hover [aria-hidden='true'] {
+  color: #fff;
 }
