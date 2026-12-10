@@ -11,7 +11,7 @@ router.get('/', (req, res) => {
   if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });
   const summary = monthlyFinanceSummary(db, period, req);
   const scoped = req.user && req.user.id && req.user.role !== 'admin';
-  const scopeSql = scoped ? 'WHERE p.owner_user_id = ?' : '';
+  const scopeSql = `WHERE p.archived_at IS NULL AND u.archived_at IS NULL ${scoped ? 'AND p.owner_user_id = ?' : ''}`;
   const scopeParams = scoped ? [req.user.id] : [];
 
   // Status lokali
@@ -23,7 +23,7 @@ router.get('/', (req, res) => {
       SUM(CASE WHEN status='rented' THEN 1 ELSE 0 END) AS rented,
       SUM(CASE WHEN status='vacant' THEN 1 ELSE 0 END) AS vacant
     FROM units
-    ${scoped ? 'WHERE property_id IN (SELECT id FROM properties WHERE owner_user_id = ?)' : ''}
+    WHERE archived_at IS NULL AND property_id IN (SELECT id FROM properties WHERE archived_at IS NULL ${scoped ? 'AND owner_user_id = ?' : ''})
   `,
     )
     .get(...scopeParams);
@@ -108,6 +108,8 @@ router.get('/', (req, res) => {
     units: occUnits,
     current_payments: currentPayments.map(decoratePayment),
     cash_flow: summary.cash_flow,
+    closure: summary.closure,
+    correction_preview: summary.correction_preview,
     alerts: {
       overdue_count: overdue.c,
       overdue_amount: overdue.amount,

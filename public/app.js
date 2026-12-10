@@ -332,7 +332,13 @@ function contractTerms(contract) {
       (has('end_date') ? terms.end_date : (contract?.effective_end_date ?? contract?.end_date ?? null)),
   };
 }
-function contractStatusState(status, endDate, workflowStage) {
+function contractStatusState(status, endDate, workflowStage, startDate) {
+  if (
+    (status === 'active' || (status === 'planned' && workflowStage === 'active')) &&
+    startDate &&
+    startDate > todayISO()
+  )
+    return { cls: 'chip-c', label: 'Zaplanowana', days: null };
   if (workflowStage === 'archived') return { cls: 'chip-n', label: 'Archiwum', days: null };
   if (status === 'ended') return { cls: 'chip-n', label: 'Zakończona', days: null };
   if (status === 'planned') {
@@ -347,8 +353,8 @@ function contractStatusState(status, endDate, workflowStage) {
   if (days != null && days <= 30) return { cls: 'chip-a', label: 'Wygasa', days };
   return { cls: 'chip-e', label: 'Aktywna', days };
 }
-function contractStatusChip(status, endDate, workflowStage) {
-  const state = contractStatusState(status, endDate, workflowStage);
+function contractStatusChip(status, endDate, workflowStage, startDate) {
+  const state = contractStatusState(status, endDate, workflowStage, startDate);
   return chip(state.cls, state.label, state.label === 'Aktywna');
 }
 function amendmentStatusChip(amendment) {
@@ -1758,7 +1764,7 @@ async function renderDashboard(root) {
     .reduce((sum, row) => sum + (row.total || 0), 0);
   const noPayments = !d.current_payments || d.current_payments.length === 0;
   const paidCount = (d.current_payments || []).filter((p) => p.status === 'paid').length;
-  const pendingCount = (d.current_payments || []).filter((p) => !p.closed_at).length;
+  const pendingCount = d.closure ? 0 : (d.current_payments || []).filter((p) => !p.closed_at).length;
 
   setTopbar(
     VIEW_TITLES.dashboard,
@@ -1781,7 +1787,7 @@ async function renderDashboard(root) {
 
     <div class="kpi-strip">
       <button type="button" class="kpi-hero revenue-card" id="dashboard-revenue" aria-haspopup="dialog" aria-label="Pokaż podsumowanie przychodu miesiąca">
-        <span class="kh-label">Przychód miesiąca <span class="live-dot"></span></span>
+        <span class="kh-label">Przychód miesiąca ${d.closure ? `(zamknięty v${d.closure.version}${d.closure.has_changes ? ' · oczekuje korekta' : ''})` : ''} <span class="live-dot"></span></span>
         <span class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></span>
         <span class="kh-delta">${deltaPill(r.delta_vs_prev)}</span>
         <span class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} najemców · z ${fmtPLN(r.expected || 0)} oczekiwanych</span>
@@ -2369,10 +2375,13 @@ async function doGenerateMonth() {
   const preview = await Api.post('/payments/preview-month', { period: State.period });
   confirmDialog({
     title: 'Generuj raport',
-    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
+    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. Bez umowy: ${preview.manual_decisions.length} pozycji do ręcznej decyzji (nie zostaną naliczone): ${preview.manual_decisions.map((item) => item.tenant_name || '—').join(', ')}. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
     onYes: async () => {
       const r = await Api.post('/payments/generate-month', { period: State.period });
-      toast(`Wygenerowano: ${r.created} (pominięto ${r.skipped})`, 'ok');
+      toast(
+        `Wygenerowano: ${r.created} (pominięto ${r.skipped}), do ręcznej decyzji: ${r.manual_decisions.length}`,
+        'ok',
+      );
       render();
     },
   });
@@ -2864,12 +2873,18 @@ async function renderProperties(root) {
     Api.get(`/expenses?from=${fromP}-01`).catch(() => []),
   ]);
 
-  const totalRent = allUnits.reduce((sum, unit) => {
-    const contract = contracts.find((item) => item.status === 'active' && item.unit_id === unit.id);
+  const activeProperties = props.filter((p) => !p.archived_at);
+  const activeUnits = allUnits.filter((u) => !u.is_archived);
+  const totalRent = activeUnits.reduce((sum, unit) => {
+    const contract = contracts.find(
+      (item) => (item.lifecycle_status || item.status) === 'active' && item.unit_id === unit.id,
+    );
     return sum + (contract ? contractTerms(contract).rent : unit.base_rent || 0);
   }, 0);
-  const totalMedia = allUnits.reduce((sum, unit) => {
-    const contract = contracts.find((item) => item.status === 'active' && item.unit_id === unit.id);
+  const totalMedia = activeUnits.reduce((sum, unit) => {
+    const contract = contracts.find(
+      (item) => (item.lifecycle_status || item.status) === 'active' && item.unit_id === unit.id,
+    );
     return sum + (contract ? contractTerms(contract).media_advance : unit.base_media || 0);
   }, 0);
   const occupied = allUnits.filter((u) => u.status === 'rented').length;
@@ -2882,7 +2897,7 @@ async function renderProperties(root) {
 
   setTopbar(
     VIEW_TITLES.nieruchomosci,
-    `${props.length} nieruchomości · ${allUnits.length} lokali`,
+    `${activeProperties.length} nieruchomości · ${activeUnits.length} lokali`,
     `<button class="tb-btn tb-primary" id="btn-add-prop"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj nieruchomość</button>`,
   );
 
@@ -2891,18 +2906,18 @@ async function renderProperties(root) {
       <div class="kpi-hero">
         <div class="kh-label">Łączny czynsz / mies.</div>
         <div class="kh-val">${fmtPLN(totalRent + totalMedia)}<span class="kh-unit">PLN</span></div>
-        <div class="kh-sub">${props.length} nieruchomości · ${allUnits.length} lokali</div>
+        <div class="kh-sub">${activeProperties.length} nieruchomości · ${activeUnits.length} lokali</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-c"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
         <div class="ks-label">Nieruchomości</div>
-        <div class="ks-val">${props.length}</div>
+        <div class="ks-val">${activeProperties.length}</div>
         <div class="ks-delta delta-n">aktywnych</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-e"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg></div>
         <div class="ks-label">Zajęte lokale</div>
-        <div class="ks-val">${occupied}<span class="ks-unit">/ ${allUnits.length}</span></div>
+        <div class="ks-val">${occupied}<span class="ks-unit">/ ${activeUnits.length}</span></div>
         ${chip(occupied === allUnits.length ? 'chip-e' : 'chip-a', allUnits.length ? Math.round((occupied / allUnits.length) * 100) + '%' : '0%', occupied === allUnits.length)}
       </div>
       <div class="kpi-sm">
@@ -2944,9 +2959,28 @@ async function renderProperties(root) {
 }
 
 function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
+  if (p.archived_at) {
+    const unitIds = new Set(units.map((u) => u.id));
+    const history = payments.filter((payment) => unitIds.has(payment.unit_id));
+    const agreements = contracts.filter((contract) => unitIds.has(contract.unit_id));
+    return `<div class="gc">
+      <div class="ch"><div><div class="ch-title">${escapeHtml(p.name)} · Archiwum</div><div class="ch-sub">${escapeHtml(p.address || p.district || '—')}</div></div>
+        <button class="tb-btn tb-ghost" type="button" data-delete-property-id="${p.id}" title="Przywróć">Przywróć</button></div>
+      <div class="prop-detail-col">
+        <p>Rozliczenia i dokumenty pozostają dostępne. Nieruchomość jest wyłączona z nowych automatycznych naliczeń.</p>
+        <h3>Umowy i dokumenty</h3>
+        ${agreements.map((contract) => '<p>' + escapeHtml(history.find((row) => row.contract_id === contract.id)?.tenant_name || contract.tenant_name || '—') + ' · umowa #' + contract.id + ' · ' + escapeHtml(contract.start_date || '—') + ' – ' + escapeHtml(contractTerms(contract).end_date || 'bez daty końca') + ' <button class="tb-btn tb-ghost" onclick="openContractDocuments(' + contract.id + ')">Dokumenty umowy</button></p>').join('') || '<p>Brak umów.</p>'}
+        <a class="tb-btn tb-ghost" href="#dokumenty">Wszystkie dokumenty</a>
+        <h3>Historia należności i wpłat · wybrany zakres 12 miesięcy</h3>
+        <div style="overflow-x:auto"><table class="t"><thead><tr><th>Okres</th><th>Najemca</th><th>Lokal</th><th>Należność</th><th>Wpłacono</th><th>Saldo</th></tr></thead><tbody>
+        ${history.map((row) => '<tr><td>' + escapeHtml(row.period) + '</td><td>' + escapeHtml(row.tenant_name || '—') + '</td><td>' + escapeHtml(row.unit_code || row.unit_name || '—') + '</td><td>' + fmtPLN(paymentExpectedTotal(row)) + ' zł</td><td>' + fmtPLN(row.total_paid) + ' zł</td><td>' + fmtPLN(row.balance) + ' zł</td></tr>').join('')}
+        </tbody></table></div>
+      </div></div>`;
+  }
+
   const contractByUnit = {};
   for (const c of contracts) {
-    if (c.status !== 'active') continue;
+    if ((c.lifecycle_status || c.status) !== 'active') continue;
     const cur = contractByUnit[c.unit_id];
     if (!cur || (c.start_date || '') > (cur.start_date || '')) contractByUnit[c.unit_id] = c;
   }
@@ -2973,11 +3007,11 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
     return `
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">${escapeHtml(p.name)}</div><div class="ch-sub">${escapeHtml(p.address || p.district || '—')}</div></div>
+          <div><div class="ch-title">${escapeHtml(p.name)}${p.archived_at ? ' · Archiwum' : ''}</div><div class="ch-sub">${escapeHtml(p.address || p.district || '—')}</div></div>
           <div style="display:flex;gap:6px;align-items:center">
             ${chip(occupied ? 'chip-e' : 'chip-n', occupied ? 'Zajęta' : 'Wolna', !!occupied)}
             <button class="icon-btn" onclick="editProperty(${p.id})" title="Edytuj"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
-            <button class="icon-btn danger" type="button" data-delete-property-id="${p.id}" title="Usuń"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg></button>
+            <button class="icon-btn danger" type="button" data-delete-property-id="${p.id}" title="${p.archived_at ? 'Przywróć' : p.has_history ? 'Archiwizuj' : 'Usuń'}"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg></button>
           </div>
         </div>
         <div class="prop-detail">
@@ -2999,8 +3033,8 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
               <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;min-width:0">
                 ${avatarLg(tenantName)}
                 <div style="flex:1;min-width:0;overflow:hidden"><div style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(tenantName)}</div>
-                  <div style="font-size:12px;color:var(--t4);margin-top:2px">${contractStatusState(c.status, terms?.end_date, c.workflow_stage).label}${terms?.end_date ? ` · umowa do ${fmtDate(terms.end_date)}` : ''}</div></div>
-                ${contractStatusChip(c.status, terms?.end_date, c.workflow_stage)}
+                  <div style="font-size:12px;color:var(--t4);margin-top:2px">${contractStatusState(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date).label}${terms?.end_date ? ` · umowa do ${fmtDate(terms.end_date)}` : ''}</div></div>
+                ${contractStatusChip(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date)}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button class="tb-btn tb-ghost" onclick="openTenantDetails(${u.tenant_id})" style="font-size:12px">Najemca</button>
@@ -3067,12 +3101,19 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
             const rent = terms ? terms.rent : u.base_rent || 0;
             const media = terms ? terms.media_advance : u.base_media || 0;
             const total = rent + media;
-            const status = c ? contractStatusState(c.status, terms?.end_date, c.workflow_stage) : null;
+            const status = c
+              ? contractStatusState(
+                  c.lifecycle_status || c.status,
+                  terms?.end_date,
+                  c.workflow_stage,
+                  c.start_date,
+                )
+              : null;
             const isWarn = status && ['Wygasa', 'Po terminie'].includes(status.label);
             return `<div class="rooms-row">
             <div class="rr-code">${escapeHtml(u.code || u.name || '—')}</div>
             <div class="rr-tenant">${u.tenant_name ? `${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span>` : '<span style="color:var(--t4);font-style:italic">— wolny —</span>'}</div>
-            <div class="rr-col-status">${u.tenant_name && c ? contractStatusChip(c.status, terms?.end_date, c.workflow_stage) : chip('chip-n', 'Wolny')}</div>
+            <div class="rr-col-status">${u.tenant_name && c ? contractStatusChip(c.lifecycle_status || c.status, terms?.end_date, c.workflow_stage, c.start_date) : chip('chip-n', 'Wolny')}</div>
             <div class="rr-num rr-col-rent">${fmtPLN(rent)} zł</div>
             <div class="rr-num rr-col-media">${fmtPLN(media)} zł</div>
             <div class="${isWarn ? 'rr-num-a' : 'rr-num-e'}">${fmtPLN(total)} zł</div>
@@ -3098,14 +3139,25 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
     </div>`;
 }
 
-window.deleteProperty = function (id, name) {
+window.deleteProperty = async function (id, name) {
+  const property = await Api.get('/properties/' + id);
+  const archive = property.has_history;
+  const restore = !!property.archived_at;
   confirmDialog({
-    title: 'Usuń nieruchomość',
-    message: `Usunąć "${name}" wraz z lokalami?`,
+    title: restore ? 'Przywróć nieruchomość' : archive ? 'Archiwizuj nieruchomość' : 'Usuń nieruchomość',
+    message: restore
+      ? `Przywrócić ${name} do bieżącej obsługi?`
+      : archive
+        ? `Archiwizować ${name}? Rozliczenia, umowy i dokumenty pozostaną dostępne. Nie powstaną nowe automatyczne należności.`
+        : `Usunąć "${name}" wraz z lokalami?`,
     danger: true,
     onYes: async () => {
-      await Api.del(`/properties/${id}`);
-      toast('Usunięto', 'info');
+      if (restore || archive) await Api.post(`/properties/${id}/${restore ? 'restore' : 'archive'}`, {});
+      else await Api.del(`/properties/${id}`);
+      toast(
+        restore ? 'Przywrócono nieruchomość' : archive ? 'Zarchiwizowano nieruchomość' : 'Usunięto',
+        'info',
+      );
       render();
     },
   });
@@ -3454,7 +3506,12 @@ async function renderTenants(root) {
             .slice(0, 8)
             .map((t) => {
               const days = Math.ceil((new Date(t.contract_end) - Date.now()) / 86400000);
-              const status = contractStatusState('active', t.contract_end, t.contract_workflow_stage);
+              const status = contractStatusState(
+                t.contract_lifecycle_status || 'active',
+                t.contract_end,
+                t.contract_workflow_stage,
+                t.contract_start,
+              );
               const iconCls = days < 0 ? 'rose' : days <= 30 ? 'amber' : 'emerald';
               return `<div class="cl-item" onclick="openTenantDetails(${t.id})">
               <div class="cl-icon" style="background:var(--${iconCls}-l);color:var(--${iconCls})"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
@@ -3498,10 +3555,20 @@ function tenantRow(t, payments) {
   const paid = payments.filter((p) => p.status === 'paid').length;
   const pct = payments.length ? Math.round((paid / payments.length) * 100) : 0;
   const endChip = t.contract_id
-    ? contractStatusChip('active', t.contract_end, t.contract_workflow_stage)
+    ? contractStatusChip(
+        t.contract_lifecycle_status || 'active',
+        t.contract_end,
+        t.contract_workflow_stage,
+        t.contract_start,
+      )
     : chip('chip-n', t.status === 'active' ? 'Brak aktywnej umowy' : 'Historyczny');
   const contractState = t.contract_id
-    ? contractStatusState('active', t.contract_end, t.contract_workflow_stage)
+    ? contractStatusState(
+        t.contract_lifecycle_status || 'active',
+        t.contract_end,
+        t.contract_workflow_stage,
+        t.contract_start,
+      )
     : null;
   const isWarn = contractState && ['Wygasa', 'Po terminie'].includes(contractState.label);
   const pctColor = pct >= 90 ? 'emerald' : pct >= 70 ? 'amber' : 'rose';
@@ -4118,8 +4185,8 @@ window.openTenantDetails = async function (id) {
           <td class="mono">${fmtPLN(terms.rent)} zł</td>
           <td class="mono">${fmtPLN(terms.media_advance)} zł</td>
           <td class="mono">${fmtPLN(c.deposit)} zł</td>
-          <td>${contractStatusChip(c.status, terms.end_date, c.workflow_stage)}</td>
-          <td>${c.status === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}</td>
+          <td>${contractStatusChip(c.lifecycle_status || c.status, terms.end_date, c.workflow_stage, c.start_date)}</td>
+          <td>${(c.lifecycle_status || c.status) === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}</td>
         </tr>`;
           })
           .join('')}</tbody>
@@ -4238,7 +4305,7 @@ async function renderContracts(root) {
   const daysTo = (d) => (d ? Math.ceil((new Date(d) - now) / 86400000) : null);
   const contractEnd = (contract) => contractTerms(contract).end_date;
 
-  const active = contracts.filter((c) => c.status === 'active');
+  const active = contracts.filter((c) => (c.lifecycle_status || c.status) === 'active');
   const ending30 = active.filter((c) => {
     const d = daysTo(contractEnd(c));
     return d != null && d >= 0 && d <= 30;
@@ -4258,7 +4325,7 @@ async function renderContracts(root) {
   }, 0);
 
   let filtered = contracts.slice();
-  if (stStatus === 'active') filtered = filtered.filter((c) => c.status === 'active');
+  if (stStatus === 'active') filtered = filtered.filter((c) => (c.lifecycle_status || c.status) === 'active');
   else if (stStatus === 'ending30')
     filtered = filtered.filter((c) => {
       const d = daysTo(contractEnd(c));
@@ -4267,7 +4334,10 @@ async function renderContracts(root) {
   else if (stStatus === 'past') filtered = filtered.filter((c) => pastEnd.includes(c));
   else if (stStatus === 'safe')
     filtered = filtered.filter((c) => active.includes(c) && (daysTo(contractEnd(c)) ?? 999) > 30);
-  else if (stStatus === 'ended') filtered = filtered.filter((c) => c.status === 'ended');
+  else if (stStatus === 'planned')
+    filtered = filtered.filter((c) => (c.lifecycle_status || c.status) === 'planned');
+  else if (stStatus === 'ended')
+    filtered = filtered.filter((c) => (c.lifecycle_status || c.status) === 'ended');
 
   filtered.sort((a, b) => {
     if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
@@ -4283,7 +4353,7 @@ async function renderContracts(root) {
 
   setTopbar(
     VIEW_TITLES.umowy,
-    `${active.length} aktywnych · ${contracts.length - active.length} zakończonych`,
+    `${active.length} aktywnych · ${contracts.filter((c) => c.lifecycle_status === 'planned').length} zaplanowanych · ${contracts.filter((c) => c.lifecycle_status === 'ended').length} zakończonych`,
     `<button class="tb-btn tb-primary" id="btn-add-contract"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Nowa umowa</button>`,
   );
 
@@ -4327,6 +4397,7 @@ async function renderContracts(root) {
           ${[
             ['all', 'Wszystkie'],
             ['active', 'Aktywne'],
+            ['planned', 'Zaplanowane / szkice'],
             ['ending30', 'Wygasające'],
             ['past', 'Po terminie'],
             ['safe', 'Bezpieczne'],
@@ -4348,7 +4419,7 @@ async function renderContracts(root) {
                     const total = terms.rent + terms.media_advance;
                     const days = daysTo(terms.end_date);
                     let leftChip;
-                    if (c.status === 'ended') {
+                    if ((c.lifecycle_status || c.status) === 'ended') {
                       leftChip = chip('chip-n', '—');
                     } else if (days != null && days < 0) {
                       leftChip = chip('chip-r', `+${-days}d po`);
@@ -4364,7 +4435,7 @@ async function renderContracts(root) {
                     return `<tr>
               <td><div class="t-tenant">${avatar(c.tenant_name)}<span class="t-name">${escapeHtml(c.tenant_name || '—')}</span></div></td>
               <td style="font-size:12px;color:var(--t2)">${escapeHtml(c.property_name || '—')} / ${escapeHtml(c.unit_code || c.unit_name || '')}</td>
-              <td>${contractStatusChip(c.status, terms.end_date, c.workflow_stage)}</td>
+              <td>${contractStatusChip(c.lifecycle_status || c.status, terms.end_date, c.workflow_stage, c.start_date)}</td>
               <td class="mono${days != null && days <= 30 ? '-a' : ''}">${fmtDate(terms.end_date)}</td>
               <td>${leftChip}</td>
               <td class="mono">${fmtPLN(terms.rent)} zł</td>
@@ -4372,7 +4443,7 @@ async function renderContracts(root) {
               <td class="mono-e">${fmtPLN(total)} zł</td>
               <td><div style="display:flex;gap:4px">
                 <button class="tb-btn tb-ghost" onclick="openContractWorkflow(${c.id})" title="Obieg umowy" style="font-size:11px;height:30px;padding:0 8px">Obieg</button>
-                ${c.status === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ umowę" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}
+                ${(c.lifecycle_status || c.status) === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ umowę" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}
                 <button class="icon-btn" onclick="openContractDocuments(${c.id})" title="Dokumenty umowy"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
                 <button class="icon-btn" onclick="editContract(${c.id})" title="Edytuj"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
                 <button class="icon-btn danger" onclick="deleteContract(${c.id})" title="Usuń"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg></button>
@@ -4715,7 +4786,7 @@ window.openContractDocuments = async function (id) {
           <div class="contract-doc-title">${escapeHtml(contract.tenant_name || 'Umowa')}</div>
           <div class="contract-doc-meta">${escapeHtml(contract.property_name || '—')} · ${fmtDate(contract.start_date)} - ${fmtDate(terms.end_date)}</div>
         </div>
-        ${contractStatusChip(contract.status, terms.end_date, contract.workflow_stage)}
+        ${contractStatusChip(contract.lifecycle_status || contract.status, terms.end_date, contract.workflow_stage, contract.start_date)}
       </div>
       <form id="contract-doc-form" class="form-grid compact">
         <div class="form-row"><label>Rodzaj dokumentu</label><select id="contract-doc-category"><option value="umowa">Umowa bazowa</option><option value="protokol">Protokół</option><option value="inne">Inny dokument</option></select></div>
@@ -4798,6 +4869,13 @@ async function renderReports(root) {
   );
 
   root.innerHTML = `
+    <div class="gc" style="padding:16px;margin-bottom:16px">
+      <h3>${r.closure ? 'Zamknięte rozliczenie · wersja ' + r.closure.version : 'Rozliczenie robocze'}</h3>
+      ${r.closure ? '<p>' + escapeHtml(r.closure.created_at + ' · ' + r.closure.reason) + '</p>' : '<button class="tb-btn tb-primary" data-close-report>Zamknij rozliczenie</button>'}
+      ${r.closure?.has_changes ? '<p role="status">Zmiany oczekują na jawną korektę. Zamknięte liczby pozostają zachowane. Zmiana wpłat: ' + fmtPLN(r.correction_preview.revenue_delta) + ' zł; podatku: ' + fmtPLN(r.correction_preview.tax_delta) + ' zł; kosztów: ' + fmtPLN(r.correction_preview.expenses_delta) + ' zł; wpływów według daty otrzymania: ' + fmtPLN(r.correction_preview.cash_received_delta) + ' zł.</p><button class="tb-btn tb-primary" data-report-correction>Zapisz korektę rozliczenia</button>' : ''}
+      ${r.versions?.length ? '<details><summary>Historia wersji rozliczenia</summary>' + r.versions.map((v) => '<p>Wersja ' + v.version + ' · ' + escapeHtml(v.created_at + ' · ' + v.reason) + ' · wpłaty ' + fmtPLN(v.totals.revenue) + ' zł · podatek ' + fmtPLN(v.totals.tax_total) + ' zł · stawka ' + v.totals.tax_rate + '% · <a href="/api/export/report.pdf?period=' + State.period + '&version=' + v.version + '">Pobierz PDF tej wersji</a></p>').join('') + '</details>' : ''}
+    </div>
+
     <div class="panel" style="padding:16px;margin-bottom:16px">
       <h3>Wpływy według daty otrzymania · ${escapeHtml(r.period_label)}</h3><a class="tb-btn tb-ghost" href="/api/export/receipts.csv?period=${State.period}">Eksport wpływów CSV</a>
       <p>Otrzymano: <strong>${fmtPLN(r.cash_flow.received)} zł</strong></p>
@@ -4934,6 +5012,21 @@ async function renderReports(root) {
     </div>`;
 
   document.getElementById('btn-refresh').onclick = () => render();
+  root.querySelector('[data-close-report]')?.addEventListener('click', async () => {
+    await Api.post('/payments/approve-month', { period: State.period });
+    await render();
+  });
+  root.querySelector('[data-report-correction]')?.addEventListener('click', () => {
+    formModal({
+      title: 'Korekta zamkniętego rozliczenia',
+      fields: [{ name: 'reason', label: 'Uzasadnienie korekty', type: 'textarea', required: true }],
+      initial: {},
+      onSubmit: async (body) => {
+        await Api.post('/reports/' + State.period + '/corrections', body);
+        await render();
+      },
+    });
+  });
   document.getElementById('btn-pdf').onclick = () => {
     window.location = `/api/export/report.pdf?period=${State.period}&v=${Date.now()}`;
   };

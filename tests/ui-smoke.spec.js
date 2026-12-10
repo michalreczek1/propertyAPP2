@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { randomUUID } = require('crypto');
-const { purgeTestPayment } = require('./helpers/payment-cleanup');
+const { purgeTestPayment, purgeTestPropertyCosts } = require('./helpers/payment-cleanup');
 
 function currentPeriodISO() {
   const d = new Date();
@@ -613,11 +613,11 @@ test('expired date uses one contract status across tenants, contracts and term p
     await page.goto('/#najemcy');
     await page.locator('#ten-q').fill(fixture.name);
     const tenantRow = page.locator('.tenant-row:not(.tenant-row-head)').filter({ hasText: fixture.name });
-    await expect(tenantRow).toContainText('Po terminie');
+    await expect(tenantRow).toContainText('Zakończona');
     await expect(tenantRow).not.toContainText('Wygasła');
     await expect(page.getByText('Terminy umów')).toBeVisible();
     const termPanelRow = page.locator('.cl-item').filter({ hasText: fixture.name });
-    await expect(termPanelRow).toContainText('Po terminie');
+    await expect(termPanelRow).toContainText('Zakończona');
     await expect(termPanelRow).toContainText('dni po terminie');
     const termRowBox = await termPanelRow.boundingBox();
     const termChipBox = await termPanelRow.locator('.chip').boundingBox();
@@ -627,7 +627,7 @@ test('expired date uses one contract status across tenants, contracts and term p
 
     await page.goto('/#umowy');
     const contractRow = page.locator('tbody tr').filter({ hasText: fixture.name }).first();
-    await expect(contractRow).toContainText('Po terminie');
+    await expect(contractRow).toContainText('Zakończona');
     await expect(contractRow).not.toContainText('Aktywna');
     await expect(page.locator('[data-cs="past"]')).toHaveText('Po terminie');
   } finally {
@@ -670,7 +670,10 @@ test('mortgage owner cost can be edited from expenses', async ({ page, request }
     const mortgage = (await ownerCosts.json()).mortgages.find((item) => item.property_id === propertyId);
     expect(Number(mortgage.amount)).toBe(222.22);
   } finally {
-    if (propertyId) await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    if (propertyId) {
+      purgeTestPropertyCosts(propertyId);
+      await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    }
   }
 });
 
@@ -732,7 +735,10 @@ test('system management cost can be edited and excluded for one month', async ({
     await expect(checkbox).not.toBeChecked();
     await expect(row).toHaveClass(/system-cost-inactive/);
   } finally {
-    if (propertyId) await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    if (propertyId) {
+      purgeTestPropertyCosts(propertyId);
+      await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    }
   }
 });
 
@@ -791,7 +797,10 @@ test('regular expense has aligned actions and can be excluded for one month', as
     await expect(row).not.toHaveClass(/expense-inactive/);
   } finally {
     if (expenseId) await request.delete(`/api/expenses/${expenseId}`).catch(() => {});
-    if (propertyId) await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    if (propertyId) {
+      purgeTestPropertyCosts(propertyId);
+      await request.delete(`/api/properties/${propertyId}`).catch(() => {});
+    }
   }
 });
 

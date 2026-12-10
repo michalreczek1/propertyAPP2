@@ -2,6 +2,8 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
+const { propertyHasHistory } = require('../utils/rental-history');
+const { syncRentalOccupancy } = require('../utils/rental-lifecycle');
 const { validate } = require('../middleware/validate');
 const { canAccessProperty, ownerId, propertyScope } = require('../utils/scope');
 
@@ -27,7 +29,7 @@ router.get('/', (req, res) => {
   `,
     )
     .all(...scope.params);
-  res.json(rows);
+  res.json(rows.map((p) => ({ ...p, has_history: propertyHasHistory(db, p.id) })));
 });
 
 router.get('/:id', (req, res) => {
@@ -35,7 +37,7 @@ router.get('/:id', (req, res) => {
   const p = db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'not_found' });
   p.units = db.prepare('SELECT * FROM units WHERE property_id = ? ORDER BY code').all(p.id);
-  res.json(p);
+  res.json({ ...p, has_history: propertyHasHistory(db, p.id) });
 });
 
 router.post('/', validate(PropertySchema), (req, res) => {
@@ -63,8 +65,27 @@ router.put('/:id', validate(PropertySchema.partial()), (req, res) => {
   res.json(db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id));
 });
 
+router.post('/:id/archive', (req, res) => {
+  if (!canAccessProperty(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  const r = db
+    .prepare('UPDATE properties SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?')
+    .run(req.params.id);
+  if (!r.changes) return res.status(404).json({ error: 'not_found' });
+  syncRentalOccupancy(db);
+  res.json(db.prepare('SELECT * FROM properties WHERE id = ?').get(req.params.id));
+});
+router.post('/:id/restore', (req, res) => {
+  if (!canAccessProperty(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  const r = db.prepare('UPDATE properties SET archived_at = NULL WHERE id = ?').run(req.params.id);
+  if (!r.changes) return res.status(404).json({ error: 'not_found' });
+  syncRentalOccupancy(db);
+  res.json({ ok: true });
+});
+
 router.delete('/:id', (req, res) => {
   if (!canAccessProperty(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  if (propertyHasHistory(db, Number(req.params.id)))
+    return res.status(409).json({ error: 'property_has_history_archive_required' });
   const r = db.prepare('DELETE FROM properties WHERE id = ?').run(req.params.id);
   if (!r.changes) return res.status(404).json({ error: 'not_found' });
   res.json({ ok: true });

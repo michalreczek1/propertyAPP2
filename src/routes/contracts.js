@@ -14,7 +14,13 @@ const {
   canAccessUnit,
   ownerId,
 } = require('../utils/scope');
-const { dueDate } = require('../utils/period');
+const {
+  assertContractDates,
+  assertUnitOpen,
+  lifecycleStatus,
+  syncRentalOccupancy,
+} = require('../utils/rental-lifecycle');
+const { dueDate, isValidPeriod } = require('../utils/period');
 const { isAllowedMime, hasExpectedSignature, removeUploadedFile } = require('../utils/document-upload');
 const {
   amendmentHistory,
@@ -204,61 +210,41 @@ function makeConflictError(message) {
 }
 
 function assertNoActiveConflict(contract, excludeId = null, previousTenantId = null) {
+  assertContractDates(contract);
+  assertUnitOpen(db, contract.unit_id);
   if (contract.status !== 'active') return;
-  const idClause = excludeId ? 'AND id != ?' : '';
-  const params = excludeId ? [excludeId] : [];
-
-  const unitConflict = db
-    .prepare(
-      `
-    SELECT id FROM contracts
-    WHERE unit_id = ? AND status = 'active' ${idClause}
-    LIMIT 1
-  `,
+  const others = decorateContractsWithTerms(
+    db,
+    db
+      .prepare(
+        "SELECT * FROM contracts WHERE status = 'active' AND id != ? AND (unit_id = ? OR tenant_id = ?)",
+      )
+      .all(excludeId || 0, contract.unit_id, contract.tenant_id),
+  );
+  for (const other of others) {
+    const end = other.projected_terms.end_date || '9999-12-31';
+    if (
+      (contract.start_date || '0000-01-01') <= end &&
+      (other.start_date || '0000-01-01') <= (contract.end_date || '9999-12-31')
     )
-    .get(contract.unit_id, ...params);
-  if (unitConflict) throw makeConflictError('active_contract_exists_for_unit');
-
-  const tenantInUnit = db
-    .prepare(
-      `
-    SELECT id FROM tenants
-    WHERE current_unit_id = ? AND status = 'active' AND id NOT IN (?, ?)
-    LIMIT 1
-  `,
-    )
-    .get(contract.unit_id, contract.tenant_id, previousTenantId || contract.tenant_id);
-  if (tenantInUnit) throw makeConflictError('active_tenant_exists_for_unit');
-
-  const tenantConflict = db
-    .prepare(
-      `
-    SELECT id FROM contracts
-    WHERE tenant_id = ? AND status = 'active' ${idClause}
-    LIMIT 1
-  `,
-    )
-    .get(contract.tenant_id, ...params);
-  if (tenantConflict) throw makeConflictError('active_contract_exists_for_tenant');
+      throw makeConflictError(
+        other.unit_id === contract.unit_id
+          ? 'active_contract_exists_for_unit'
+          : 'active_contract_exists_for_tenant',
+      );
+  }
+  if (lifecycleStatus(contract) === 'active') {
+    const tenant = db
+      .prepare(
+        "SELECT id FROM tenants WHERE current_unit_id = ? AND status = 'active' AND id NOT IN (?, ?) LIMIT 1",
+      )
+      .get(contract.unit_id, contract.tenant_id, previousTenantId || contract.tenant_id);
+    if (tenant) throw makeConflictError('active_tenant_exists_for_unit');
+  }
 }
 
-function syncUnitOccupancy(unitId) {
-  if (!unitId) return;
-  const occupied = db
-    .prepare(
-      `
-    SELECT 1
-    FROM contracts
-    WHERE unit_id = ? AND status = 'active'
-    UNION
-    SELECT 1
-    FROM tenants
-    WHERE current_unit_id = ? AND status = 'active'
-    LIMIT 1
-  `,
-    )
-    .get(unitId, unitId);
-  db.prepare('UPDATE units SET status = ? WHERE id = ?').run(occupied ? 'rented' : 'vacant', unitId);
+function syncUnitOccupancy() {
+  syncRentalOccupancy(db);
 }
 
 function detachTenantFromUnit(tenantId, unitId) {
@@ -289,6 +275,11 @@ function periodFromDate(date) {
 }
 
 function applyActiveContract(contract) {
+  const effective = decorateContractsWithTerms(db, [contract])[0];
+  if (lifecycleStatus(effective) !== 'active') {
+    syncRentalOccupancy(db);
+    return;
+  }
   db.prepare('UPDATE tenants SET current_unit_id = ?, status = ? WHERE id = ?').run(
     contract.unit_id,
     'active',
@@ -464,10 +455,7 @@ router.get('/', (req, res) => {
   if (endingWithinDays !== null && (!Number.isInteger(endingWithinDays) || endingWithinDays < 0)) {
     return res.status(400).json({ error: 'invalid_ending_within_days' });
   }
-  if (req.query.status) {
-    where.push('c.status = ?');
-    params.push(req.query.status);
-  }
+
   if (req.query.tenant_id) {
     where.push('c.tenant_id = ?');
     params.push(req.query.tenant_id);
@@ -491,7 +479,9 @@ router.get('/', (req, res) => {
   `,
     )
     .all(...params);
-  const contracts = decorateContractsWithTerms(db, rows, { asOf: req.query.as_of });
+  const contracts = decorateContractsWithTerms(db, rows, { asOf: req.query.as_of }).filter(
+    (c) => !req.query.status || c.lifecycle_status === req.query.status,
+  );
   res.json(
     endingWithinDays === null
       ? contracts
@@ -972,6 +962,7 @@ router.post('/:id/end', validate(EndContractSchema), (req, res) => {
   const tx = db.transaction(() => {
     const before = db.prepare('SELECT * FROM contracts WHERE id = ?').get(id);
     if (!before) return null;
+    assertContractDates({ ...before, end_date: req.body.end_date });
     db.prepare("UPDATE contracts SET status = ?, workflow_stage = 'ended', end_date = ? WHERE id = ?").run(
       'ended',
       req.body.end_date,
@@ -1001,6 +992,11 @@ router.post('/:id/end', validate(EndContractSchema), (req, res) => {
 router.post('/turnover', validate(TurnoverSchema), (req, res) => {
   const b = req.body;
   if (!canAccessUnit(db, req, b.unit_id)) return res.status(404).json({ error: 'unit_not_found' });
+  try {
+    assertUnitOpen(db, b.unit_id);
+  } catch (error) {
+    return res.status(error.status).json({ error: error.message });
+  }
   if (b.tenant_id && !canAccessTenant(db, req, b.tenant_id))
     return res.status(404).json({ error: 'tenant_not_found' });
   if (!b.tenant_id && !String(b.tenant_name || '').trim())
@@ -1011,6 +1007,7 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
       const previous = db.prepare('SELECT * FROM contracts WHERE id = ?').get(b.previous_contract_id);
       if (!previous || previous.unit_id !== b.unit_id)
         throw makeConflictError('previous_contract_not_for_unit');
+      assertContractDates({ ...previous, end_date: b.previous_end_date || b.start_date });
       db.prepare('UPDATE contracts SET status = ?, end_date = ? WHERE id = ?').run(
         'ended',
         b.previous_end_date || b.start_date,
@@ -1074,6 +1071,12 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
     let payment = null;
     if (b.create_payment) {
       const period = b.payment_period || periodFromDate(b.start_date);
+      if (
+        !isValidPeriod(period) ||
+        (contract.start_date && contract.start_date > dueDate(period, 31)) ||
+        (contract.end_date && contract.end_date < period + '-01')
+      )
+        throw Object.assign(new Error('payment_period_outside_contract'), { status: 400 });
       const multiplier = Number.isFinite(Number(b.payment_multiplier)) ? Number(b.payment_multiplier) : 1;
       const rent = Math.round(Number(b.rent || 0) * multiplier * 100) / 100;
       const media = Math.round(Number(b.media_advance || 0) * multiplier * 100) / 100;

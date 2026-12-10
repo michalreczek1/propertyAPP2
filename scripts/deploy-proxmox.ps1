@@ -67,6 +67,7 @@ if (-not $SkipTests) {
   Run "npm run test:seed-safety" { & npm run test:seed-safety }
   Run "npm run test:finance" { & npm run test:finance }
   Run "npm run test:payment-history" { & npm run test:payment-history }
+  Run "npm run test:audit-round-two" { & npm run test:audit-round-two }
   Run "npm run test:development" { & npm run test:development }
   Run "npm run test:ui" { & npm run test:ui }
 }

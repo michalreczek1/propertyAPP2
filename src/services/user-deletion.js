@@ -110,6 +110,13 @@ function removeUnreferencedFiles(filePaths) {
 function deleteUserAndData(userId) {
   const filePaths = filePathsForDeletion(userId);
   db.transaction(() => {
+    db.prepare(
+      `DELETE FROM report_versions WHERE scope_key = @scope OR EXISTS (
+      SELECT 1 FROM json_each(report_versions.snapshot_json, '$.per_unit') item
+      WHERE json_extract(item.value, '$.payment_id') IN (${paymentIds})
+         OR json_extract(item.value, '$.unit_id') IN (${unitIds})
+    )`,
+    ).run({ userId, scope: 'owner:' + userId });
     // The existing administrator account-erasure flow explicitly deletes all owned data.
     // Its scoped exception is held only inside this transaction; ordinary payment deletion stays blocked.
     db.prepare(

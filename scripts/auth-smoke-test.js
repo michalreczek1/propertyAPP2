@@ -725,6 +725,25 @@ async function main() {
     body: JSON.stringify(receiptBody),
   });
   expect(receipt.status === 201, 'owner cannot book a receipt');
+  const closedReport = await fetch(base + '/api/payments/approve-month', {
+    method: 'POST',
+    headers: { Cookie: registerCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ period: '2026-05' }),
+  });
+  expect(closedReport.ok && (await closedReport.json()).version === 1, 'owner cannot close own report');
+  const foreignArchive = await fetch(base + `/api/properties/${registeredPropertyId}/archive`, {
+    method: 'POST',
+    headers: { Cookie: userCookie, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  expect(foreignArchive.status === 404, 'archive changed another owner property');
+  const foreignReport = await fetch(base + '/api/reports?period=2026-05&version=1', {
+    headers: { Cookie: userCookie },
+  });
+  expect(
+    !String(await foreignReport.text()).includes('Registered Private Tenant'),
+    'closed report leaked across owners',
+  );
   for (const endpoint of ['/api/reports?period=2026-06', '/api/export/receipts.csv?period=2026-06']) {
     const response = await fetch(base + endpoint, { headers: { Cookie: userCookie } });
     expect(
@@ -975,6 +994,12 @@ async function main() {
     expect(
       !deletedDb.prepare('SELECT 1 FROM account_codes WHERE user_id = ?').get(registered.user.id),
       'account code survived',
+    );
+    expect(
+      !deletedDb
+        .prepare('SELECT 1 FROM report_versions WHERE scope_key = ?')
+        .get('owner:' + registered.user.id),
+      'private report survived account erasure',
     );
     expect(deletedDb.pragma('foreign_key_check').length === 0, 'account deletion left invalid references');
   } finally {

@@ -232,24 +232,22 @@ async function main() {
 
   const generatedFromTenant = await api('POST', '/api/payments/generate-month', { period: '2026-09' });
   expect(
-    generatedFromTenant.ok && generatedFromTenant.data.created === 1,
-    'tenant fallback generation failed',
+    generatedFromTenant.ok && generatedFromTenant.data.created === 0,
+    'uncontracted tenancy must not be charged automatically',
   );
-  expect(generatedFromTenant.data.source_counts.tenants === 1, 'tenant fallback count mismatch');
-  expect(generatedFromTenant.data.fallback_used === true, 'tenant fallback flag mismatch');
-
-  const septemberPayments = await api('GET', `/api/payments?period=2026-09&unit_id=${unitA.data.id}`);
-  expect(septemberPayments.ok && septemberPayments.data.length === 1, 'missing generated tenant payment');
-  expect(septemberPayments.data[0].rent_amount === 1200, 'fallback rent was not taken from unit');
-  expect(septemberPayments.data[0].media_amount === 300, 'fallback media was not taken from unit');
-  expect(septemberPayments.data[0].due_day === 10, 'fallback due day mismatch');
-  expect(septemberPayments.data[0].source === 'tenant', 'tenant fallback payment source mismatch');
-
-  const duplicate = await api('POST', '/api/payments/generate-month', { period: '2026-09' });
+  expect(generatedFromTenant.data.source_counts.tenants === 0, 'tenant fallback must be disabled');
+  expect(generatedFromTenant.data.fallback_used === false, 'tenant fallback flag must be false');
   expect(
-    duplicate.ok && duplicate.data.created === 0 && duplicate.data.skipped === 1,
-    'duplicate generation was not idempotent',
+    generatedFromTenant.data.manual_decisions.some((row) => row.tenant_id === tenantA.data.id),
+    'missing manual decision for uncontracted tenancy',
   );
+  const septemberPayments = await api('GET', `/api/payments?period=2026-09&unit_id=${unitA.data.id}`);
+  expect(
+    septemberPayments.ok && septemberPayments.data.length === 0,
+    'uncontracted tenant was silently billed',
+  );
+  const duplicate = await api('POST', '/api/payments/generate-month', { period: '2026-09' });
+  expect(duplicate.ok && duplicate.data.created === 0, 'repeat generation created an uncontracted charge');
 
   console.log('Rental model regression OK');
 }

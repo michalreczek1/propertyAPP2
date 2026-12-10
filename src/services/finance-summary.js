@@ -301,7 +301,7 @@ function chartForPeriod(db, period, taxRate, taxKoscielna, req = null) {
   });
 }
 
-function monthlyFinanceSummary(db, period, req = null, options = {}) {
+function liveMonthlyFinanceSummary(db, period, req = null, options = {}) {
   const taxRate = getNum(db, 'tax.rate', 8.5, req);
   const taxKoscielna = getNum(db, 'tax.koscielna', 0, req);
   const current = baseForPeriod(db, period, req);
@@ -367,6 +367,33 @@ function monthlyFinanceSummary(db, period, req = null, options = {}) {
       tax_rate: taxRate,
       net,
       margin: current.paid ? net / current.paid : 0,
+    },
+  };
+}
+
+function monthlyFinanceSummary(db, period, req = null, options = {}) {
+  const { getVersion, financialFingerprint } = require('./report-versions');
+  const saved = options.live ? null : getVersion(db, period, req, options.version);
+  if (options.version && !saved) throw Object.assign(new Error('report_version_not_found'), { status: 404 });
+  if (!saved) return { ...liveMonthlyFinanceSummary(db, period, req, options), closure: null };
+  const snapshot = JSON.parse(saved.snapshot_json);
+  const live = liveMonthlyFinanceSummary(db, period, req, { includeChart: false });
+  return {
+    ...snapshot,
+    chart_12m: options.includeChart === false ? [] : snapshot.chart_12m,
+    closure: {
+      version: saved.version,
+      created_at: saved.created_at,
+      reason: saved.reason,
+      has_changes: financialFingerprint(snapshot) !== financialFingerprint(live),
+    },
+    correction_preview: {
+      totals: live.totals,
+      tax: live.tax,
+      revenue_delta: round2(live.totals.revenue - snapshot.totals.revenue),
+      tax_delta: round2(live.totals.tax_total - snapshot.totals.tax_total),
+      expenses_delta: round2(live.totals.expenses - snapshot.totals.expenses),
+      cash_received_delta: round2(live.cash_flow.received - snapshot.cash_flow.received),
     },
   };
 }

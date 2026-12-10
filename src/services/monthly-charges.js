@@ -1,4 +1,5 @@
 'use strict';
+const { assertContractDates } = require('../utils/rental-lifecycle');
 const { dueDate } = require('../utils/period');
 const { ownerId } = require('../utils/scope');
 const { effectiveContractsForPeriod } = require('../utils/contract-amendments');
@@ -12,13 +13,29 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
         `
       SELECT * FROM contracts
       WHERE status IN ('active', 'ended')
+        AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE u.archived_at IS NULL AND p.archived_at IS NULL)
         AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
         ${scoped ? 'AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.owner_user_id = ?)' : ''}
       ORDER BY unit_id
     `,
       )
       .all(monthEnd, ...(scoped ? [uid] : []));
-    const contracts = effectiveContractsForPeriod(db, contractRows, period);
+    const invalidContracts = [];
+    const contracts = effectiveContractsForPeriod(db, contractRows, period).filter((c) => {
+      try {
+        assertContractDates({ ...c, end_date: c.current_terms.end_date });
+        return true;
+      } catch {
+        invalidContracts.push({
+          contract_id: c.id,
+          tenant_id: c.tenant_id,
+          unit_id: c.unit_id,
+          reason: 'invalid_contract_dates',
+          requires_manual_decision: true,
+        });
+        return false;
+      }
+    });
     const contractUnitIds = new Set(contracts.map((contract) => Number(contract.unit_id)));
     const tenantFallbacks = db
       .prepare(
@@ -32,7 +49,7 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
       JOIN units u ON u.id = t.current_unit_id
       JOIN properties p ON p.id = u.property_id
       WHERE t.status = 'active'
-        AND t.current_unit_id IS NOT NULL
+        AND t.current_unit_id IS NOT NULL AND u.archived_at IS NULL AND p.archived_at IS NULL
         ${scoped ? 'AND t.owner_user_id = ? AND p.owner_user_id = ?' : ''}
       ORDER BY t.current_unit_id
     `,
@@ -113,18 +130,26 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
         'contract',
       );
     }
-    for (const t of tenantFallbacks) {
-      insertPayment(t, 'tenant');
-    }
+
     return {
       created,
       skipped,
       items,
+      manual_decisions: [
+        ...invalidContracts,
+        ...tenantFallbacks.map((t) => ({
+          ...t,
+          reason: 'no_contract_for_period',
+          requires_manual_decision: true,
+          tenant_name: db.prepare('SELECT name FROM tenants WHERE id = ?').get(t.tenant_id)?.name,
+        })),
+      ],
       source_counts: {
         contracts: contracts.length,
-        tenants: tenantFallbacks.length,
+        tenants: 0,
+        manual_decisions: tenantFallbacks.length,
       },
-      fallback_used: tenantFallbacks.length > 0,
+      fallback_used: false,
     };
   });
   return { period, ...tx() };

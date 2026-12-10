@@ -2,6 +2,8 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
+const { unitHasHistory } = require('../utils/rental-history');
+const { syncRentalOccupancy } = require('../utils/rental-lifecycle');
 const { validate } = require('../middleware/validate');
 const { canAccessProperty, canAccessUnit, propertyScope } = require('../utils/scope');
 
@@ -31,15 +33,9 @@ router.get('/', (req, res) => {
   const rows = db
     .prepare(
       `
-    SELECT u.*, p.name AS property_name, p.district,
-      COALESCE(
-        (SELECT c.tenant_id FROM contracts c WHERE c.unit_id = u.id AND c.status='active' ORDER BY COALESCE(c.start_date, '') DESC, c.id DESC LIMIT 1),
-        (SELECT t.id FROM tenants t WHERE t.current_unit_id = u.id AND t.status='active' LIMIT 1)
-      ) AS tenant_id,
-      COALESCE(
-        (SELECT t.name FROM contracts c JOIN tenants t ON t.id = c.tenant_id WHERE c.unit_id = u.id AND c.status='active' ORDER BY COALESCE(c.start_date, '') DESC, c.id DESC LIMIT 1),
-        (SELECT t.name FROM tenants t WHERE t.current_unit_id = u.id AND t.status='active' LIMIT 1)
-      ) AS tenant_name
+    SELECT u.*, p.archived_at AS property_archived_at, p.name AS property_name, p.district,
+      (SELECT t.id FROM tenants t WHERE t.current_unit_id = u.id AND t.status = 'active' LIMIT 1) AS tenant_id,
+      (SELECT t.name FROM tenants t WHERE t.current_unit_id = u.id AND t.status = 'active' LIMIT 1) AS tenant_name
     FROM units u
     JOIN properties p ON p.id = u.property_id
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -47,7 +43,13 @@ router.get('/', (req, res) => {
   `,
     )
     .all(...params);
-  res.json(rows);
+  res.json(
+    rows.map((u) => ({
+      ...u,
+      has_history: unitHasHistory(db, u.id),
+      is_archived: !!(u.archived_at || u.property_archived_at),
+    })),
+  );
 });
 
 router.get('/:id', (req, res) => {
@@ -82,6 +84,13 @@ router.post('/', validate(UnitSchema), (req, res) => {
 
 router.put('/:id', validate(UnitSchema.partial()), (req, res) => {
   if (!canAccessUnit(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  if (
+    req.body.property_id &&
+    unitHasHistory(db, Number(req.params.id)) &&
+    db.prepare('SELECT property_id FROM units WHERE id = ?').get(req.params.id)?.property_id !==
+      req.body.property_id
+  )
+    return res.status(409).json({ error: 'unit_with_history_cannot_change_property' });
   if (req.body.property_id && !canAccessProperty(db, req, req.body.property_id))
     return res.status(404).json({ error: 'property_not_found' });
   const fields = [
@@ -101,8 +110,19 @@ router.put('/:id', validate(UnitSchema.partial()), (req, res) => {
   res.json(db.prepare('SELECT * FROM units WHERE id = ?').get(req.params.id));
 });
 
+router.post('/:id/archive', (req, res) => {
+  if (!canAccessUnit(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  const r = db
+    .prepare('UPDATE units SET archived_at = COALESCE(archived_at, CURRENT_TIMESTAMP) WHERE id = ?')
+    .run(req.params.id);
+  if (!r.changes) return res.status(404).json({ error: 'not_found' });
+  syncRentalOccupancy(db);
+  res.json({ ok: true });
+});
 router.delete('/:id', (req, res) => {
   if (!canAccessUnit(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  if (unitHasHistory(db, Number(req.params.id)))
+    return res.status(409).json({ error: 'unit_has_history_archive_required' });
   const r = db.prepare('DELETE FROM units WHERE id = ?').run(req.params.id);
   if (!r.changes) return res.status(404).json({ error: 'not_found' });
   res.json({ ok: true });

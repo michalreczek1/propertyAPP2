@@ -1020,6 +1020,45 @@ applyMigration('2026-12-10-018-payment-history', () => {
   require('../src/services/payment-history-migration')(db);
 });
 
+applyMigration('2026-12-10-019-rental-archives-report-versions', () => {
+  db.exec(`
+    ALTER TABLE properties ADD COLUMN archived_at TEXT;
+    ALTER TABLE units ADD COLUMN archived_at TEXT;
+    CREATE TABLE report_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope_key TEXT NOT NULL,
+      period TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      actor_user_id INTEGER,
+      snapshot_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(scope_key, period, version)
+    );
+    CREATE TRIGGER report_versions_immutable BEFORE UPDATE ON report_versions BEGIN
+      SELECT RAISE(ABORT, 'closed_report_is_immutable');
+    END;
+  `);
+  const { monthlyFinanceSummary } = require('../src/services/finance-summary');
+  const { saveVersion } = require('../src/services/report-versions');
+  const reason = 'Migracja wcześniejszego zamknięcia: parametry i dane z dnia migracji';
+  for (const { period } of db
+    .prepare('SELECT period FROM payments GROUP BY period HAVING COUNT(*) = SUM(closed_at IS NOT NULL)')
+    .all()) {
+    saveVersion(db, period, null, monthlyFinanceSummary(db, period, null, { live: true }), reason);
+  }
+  for (const { period, owner_user_id } of db
+    .prepare(
+      `SELECT period, owner_user_id FROM payments
+    WHERE owner_user_id IS NOT NULL GROUP BY period, owner_user_id
+    HAVING COUNT(*) = SUM(closed_at IS NOT NULL)`,
+    )
+    .all()) {
+    const req = { user: { id: owner_user_id, role: 'user' } };
+    saveVersion(db, period, req, monthlyFinanceSummary(db, period, req, { live: true }), reason);
+  }
+});
+
 console.log('✓ Schemat bazy gotowy:', db.name);
 console.log(
   '  Tabele:',

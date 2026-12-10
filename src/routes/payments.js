@@ -5,6 +5,9 @@ const db = require('../db');
 const { validate } = require('../middleware/validate');
 const { dueDate, currentPeriod, isValidPeriod } = require('../utils/period');
 const { assertRefs, canAccessPayment, ownerId } = require('../utils/scope');
+const { assertUnitOpen } = require('../utils/rental-lifecycle');
+const { monthlyFinanceSummary } = require('../services/finance-summary');
+const { getVersion, saveVersion } = require('../services/report-versions');
 const { generateMonthlyCharges } = require('../services/monthly-charges');
 
 const { statusExpr, decoratePayment } = require('../utils/payment-balance');
@@ -182,6 +185,13 @@ router.post('/', validate(PaymentSchema), (req, res) => {
   const b = req.body;
   if (!assertRefs(db, req, { tenant_id: b.tenant_id, unit_id: b.unit_id }))
     return res.status(404).json({ error: 'related_not_found' });
+  if (b.unit_id) {
+    try {
+      assertUnitOpen(db, b.unit_id);
+    } catch (error) {
+      return res.status(error.status).json({ error: error.message });
+    }
+  }
   if (!b.due_date && b.due_day) b.due_date = dueDate(b.period, b.due_day);
   Object.assign(b, normalizeLateFee(b, null, hasManualLateFeeOnCreate(req.body)));
   const r = db
@@ -365,13 +375,19 @@ router.post('/approve-month', (req, res) => {
   const period = req.body && req.body.period;
   if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });
   const scoped = req.user && req.user.id && req.user.role !== 'admin';
-  const result = db
-    .prepare(
-      `UPDATE payments SET closed_at = CURRENT_TIMESTAMP
-    WHERE period = ? AND closed_at IS NULL ${scoped ? 'AND owner_user_id = ?' : ''}`,
-    )
-    .run(period, ...(scoped ? [req.user.id] : []));
-  res.json({ period, updated: result.changes });
+  const result = db.transaction(() => {
+    const existing = getVersion(db, period, req);
+    if (existing) return { updated: 0, version: existing.version };
+    const snapshot = monthlyFinanceSummary(db, period, req, { live: true });
+    const saved = saveVersion(db, period, req, snapshot, 'Zamknięcie miesiąca');
+    const r = db
+      .prepare(
+        `UPDATE payments SET closed_at = CURRENT_TIMESTAMP WHERE period = ? AND closed_at IS NULL ${scoped ? 'AND owner_user_id = ?' : ''}`,
+      )
+      .run(period, ...(scoped ? [req.user.id] : []));
+    return { updated: r.changes, version: saved.version };
+  })();
+  res.json({ period, ...result });
 });
 
 router.delete('/:id', (req, res) => {

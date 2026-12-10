@@ -105,7 +105,7 @@ router.get('/', (req, res) => {
     FROM tenants t
     LEFT JOIN units u ON u.id = t.current_unit_id
     LEFT JOIN properties p ON p.id = u.property_id
-    LEFT JOIN contracts c ON c.tenant_id = t.id AND c.status = 'active'
+    LEFT JOIN contracts c ON c.id = COALESCE((SELECT cx.id FROM contracts cx WHERE cx.tenant_id = t.id AND cx.unit_id = t.current_unit_id AND cx.status = 'active' ORDER BY COALESCE(cx.start_date, '') DESC, cx.id DESC LIMIT 1), (SELECT cx.id FROM contracts cx WHERE cx.tenant_id = t.id AND cx.status = 'active' ORDER BY COALESCE(cx.start_date, '') DESC, cx.id DESC LIMIT 1))
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY t.status, t.name
   `;
@@ -117,6 +117,8 @@ router.get('/', (req, res) => {
         .filter((row) => row.contract_id)
         .map((row) => ({
           id: row.contract_id,
+          start_date: row.contract_start,
+          status: 'active',
           rent: row.contract_rent,
           media_advance: row.contract_media,
           pay_by_day: row.contract_pay_by_day,
@@ -131,6 +133,7 @@ router.get('/', (req, res) => {
       const terms = contract.current_terms;
       return {
         ...row,
+        contract_lifecycle_status: contract.lifecycle_status,
         contract_rent: terms.rent,
         contract_media: terms.media_advance,
         contract_pay_by_day: terms.pay_by_day,
@@ -169,10 +172,14 @@ router.get('/:id', (req, res) => {
     )
     .all(t.id);
   t.contracts = decorateContractsWithTerms(db, contractRows);
-  const activeContract = t.contracts.find((contract) => contract.status === 'active');
+  const activeContract =
+    t.contracts.find((contract) => contract.lifecycle_status === 'active') ||
+    t.contracts.find((contract) => contract.status === 'active');
   if (activeContract) {
     const terms = activeContract.current_terms;
     t.contract_id = activeContract.id;
+    t.contract_start = activeContract.start_date;
+    t.contract_lifecycle_status = activeContract.lifecycle_status;
     t.contract_rent = terms.rent;
     t.contract_media = terms.media_advance;
     t.contract_pay_by_day = terms.pay_by_day;

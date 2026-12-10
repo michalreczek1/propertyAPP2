@@ -2,8 +2,9 @@
 const router = require('express').Router();
 const db = require('../db');
 const { overdueExpr } = require('../utils/payment-balance');
+const { getVersion, listVersions, saveVersion } = require('../services/report-versions');
 const { currentPeriod, isValidPeriod } = require('../utils/period');
-const { monthlyFinanceSummary, paidPartExpr } = require('../services/finance-summary');
+const { monthlyFinanceSummary } = require('../services/finance-summary');
 const { canSeeAll, ownerId } = require('../utils/scope');
 const { contractsEndingWithinDays } = require('../utils/contract-amendments');
 
@@ -31,12 +32,19 @@ function round2(value) {
 router.get('/', (req, res) => {
   const period = req.query.period || currentPeriod();
   if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });
-  const summary = monthlyFinanceSummary(db, period, req);
+  if (req.query.version && !/^[1-9]\d*$/.test(req.query.version))
+    return res.status(400).json({ error: 'invalid_report_version' });
+  const summary = monthlyFinanceSummary(db, period, req, {
+    version: req.query.version ? Number(req.query.version) : null,
+  });
 
   res.json({
     period: summary.period,
     period_label: summary.period_label,
     cash_flow: summary.cash_flow,
+    closure: summary.closure,
+    correction_preview: summary.correction_preview,
+    versions: listVersions(db, period, req),
     properties: summary.properties,
     totals: summary.totals,
     per_unit: summary.per_unit,
@@ -44,6 +52,24 @@ router.get('/', (req, res) => {
     owner_costs: summary.owner_costs,
     chart_12m: summary.chart_12m,
   });
+});
+
+router.post('/:period/corrections', (req, res) => {
+  const period = req.params.period;
+  const reason = String(req.body.reason || '').trim();
+  if (!isValidPeriod(period) || reason.length < 3 || reason.length > 1000)
+    return res.status(400).json({ error: 'correction_reason_required' });
+  if (!getVersion(db, period, req)) return res.status(409).json({ error: 'month_not_closed' });
+  const saved = db.transaction(() => {
+    const snapshot = monthlyFinanceSummary(db, period, req, { live: true });
+    const version = saveVersion(db, period, req, snapshot, reason);
+    const scoped = !canSeeAll(req);
+    db.prepare(
+      `UPDATE payments SET closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP) WHERE period = ? ${scoped ? 'AND owner_user_id = ?' : ''}`,
+    ).run(period, ...(scoped ? [ownerId(req)] : []));
+    return version;
+  })();
+  res.status(201).json({ version: saved.version, reason: saved.reason });
 });
 
 router.get('/yearly', (req, res) => {
@@ -85,20 +111,13 @@ router.get('/tax-yearly', (req, res) => {
     )
     .all(...(scoped ? [uid] : []));
 
-  const rentByProperty = db.prepare(`
-    SELECT COALESCE(SUM(${paidPartExpr('rent_amount', 'pm')}), 0) AS rent_paid
-    FROM payments pm
-    JOIN units u ON u.id = pm.unit_id
-    JOIN properties p ON p.id = u.property_id
-    LEFT JOIN tenants t ON t.id = pm.tenant_id
-    WHERE pm.period = ?
-      AND p.id = ?
-      ${scoped ? 'AND pm.owner_user_id = ?' : ''}
-  `);
+  const monthSummaries = months.map((period) =>
+    monthlyFinanceSummary(db, period, req, { includeChart: false }),
+  );
 
   const propertyRows = properties.map((property) => {
-    const values = months.map((period) => {
-      const row = rentByProperty.get(period, property.id, ...(scoped ? [uid] : []));
+    const values = monthSummaries.map((summary) => {
+      const row = summary.properties.find((item) => item.id === property.id);
       return Math.round((Number(row && row.rent_paid) || 0) * 100) / 100;
     });
     return {

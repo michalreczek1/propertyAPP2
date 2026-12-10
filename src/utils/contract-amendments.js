@@ -98,6 +98,14 @@ function decorateContractsWithTerms(db, contracts, { asOf } = {}) {
     );
     return {
       ...contract,
+      lifecycle_status:
+        contract.status === 'active'
+          ? contract.start_date && contract.start_date > effectiveOn
+            ? 'planned'
+            : current.end_date && current.end_date < effectiveOn
+              ? 'ended'
+              : 'active'
+          : contract.status,
       base_terms: base,
       current_terms: current,
       projected_terms: projected,

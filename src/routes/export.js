@@ -151,7 +151,11 @@ router.get('/receipts.csv', (req, res) => {
 
 router.get('/report.pdf', (req, res) => {
   const period = req.query.period || currentPeriod();
-  const summary = monthlyFinanceSummary(db, period, req);
+  if (req.query.version && !/^[1-9]\d*$/.test(req.query.version))
+    return res.status(400).json({ error: 'invalid_report_version' });
+  const summary = monthlyFinanceSummary(db, period, req, {
+    version: req.query.version ? Number(req.query.version) : null,
+  });
   const ownerCosts = summary.owner_costs;
 
   const doc = new PDFDocument({ size: 'A4', margin: 50 });

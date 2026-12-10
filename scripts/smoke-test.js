@@ -1349,7 +1349,9 @@ async function main() {
   });
   await check('DEL  /api/properties/:id', async () => {
     const r = await api('DELETE', `/api/properties/${propId}`);
-    expect(r.ok, JSON.stringify(r));
+    expect(r.status === 409, 'property with recurring cost history must be archived');
+    const archived = await api('POST', `/api/properties/${propId}/archive`, {});
+    expect(archived.ok && archived.data.archived_at, JSON.stringify(archived));
     return 'ok';
   });
 

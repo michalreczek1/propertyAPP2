@@ -58,6 +58,10 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/api', requireAuth);
+app.use('/api', (_req, _res, next) => {
+  require('./utils/rental-lifecycle').syncRentalOccupancy(db);
+  next();
+});
 app.use('/api', auditMutation);
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/reports', require('./routes/reports'));

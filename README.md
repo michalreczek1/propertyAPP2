@@ -66,7 +66,10 @@ npm run dev
 
 Payments are charges for a rental period. Book a receipt with its amount and actual
 receipt date using the `+` action. Each receipt adds to the balance and has an immutable
-entry; closing a month only records that the month was reviewed. The assistant's
+entry. Closing a month saves an immutable report version with its figures and
+calculation parameters. Later changes are shown as pending corrections; saving a
+correction requires a reason and keeps every earlier version available, including
+version-specific PDF exports. The assistant's
 "mark as paid" action confirms full settlement and adds only the remaining amount,
 preserving earlier receipts and any overpayment.
 
@@ -81,12 +84,24 @@ from dated cash totals. Tenant names are captured on charges; generated charges 
 retain the contract ID. Contract turnover has a preview with separate, daily prorated
 charges. Whole-account erasure remains an explicit administrator operation.
 
+Generation never falls back to unit defaults without a matching contract. Uncontracted
+assignments are listed for manual review. Contract dates govern occupancy and charging;
+future signed contracts do not occupy units early, and invalid date ranges are rejected.
+Properties and units with history must be archived rather than deleted. Their contracts,
+receipts, reports and documents remain linked; archived units are excluded from new charges.
+
+Old close markers did not store report parameters. Their migration baseline is explicitly
+labelled as using data and parameters known on the migration date; unknown earlier
+settings cannot be reconstructed. Whole-account erasure also removes report versions
+containing the erased account's data.
+
 ## Checks
 
 ```bash
 npm run smoke
 npm run test:finance
 npm run test:payment-history
+npm run test:audit-round-two
 npm run test:auth
 npm run test:rental-model
 npm run test:ui
