@@ -1,7 +1,7 @@
 # Lokalna kontrola kontrastu tekstu
 
 Gałąź: `codex/text-contrast`. Punkt odniesienia: `6ed2789cf4b501984b3c72edf48b828ebf664edf`.
-Zmiany służą ocenie lokalnej. Nie wdrożono ich na betę ani produkcję.
+Pierwsza runda została przygotowana do oceny lokalnej. Poniżej jej pomiary; drugą rundę po uwagach użytkownika opisano na końcu.
 
 ## Zakres
 
@@ -55,3 +55,19 @@ Podgląd przed: `http://127.0.0.1:8195`, po: `http://127.0.0.1:8196`.
 Oba korzystają z tej samej odizolowanej, syntetycznej bazy w `data/contrast-review/runtime`.
 Raporty i oryginalne zrzuty: `data/contrast-review/before` i `after` (ignorowane przez Git).
 Przed kolejnym wdrożeniem wymagana akceptacja screenów przez użytkownika.
+
+## Druga runda: jaśniejsze nagłówki i nazwy lokali
+
+Po ocenie screenów użytkownik poprosił o mocniejsze rozjaśnienie nagłówków tabel, nazw apartamentów i oznaczeń B1/B2/B3. Zastosowano wspólny kolor tekstu `--text-label: #c7c7e2` w `public/styles.css`, bez dalszego rozjaśniania kwot. Dotyczy też odpowiedników nagłówków na telefonie oraz nazw lokali na karcie obłożenia.
+
+Porównano osiem par ujęć (pulpit, najemcy, płatności, nieruchomości; 1440 i 390 px), przejrzano screeny. Automatyczne porównanie potwierdziło identyczną geometrię, tła, obramowania i kolory kwot wobec pierwszej rundy; wszystkie próbki w tych ujęciach przeszły kontrast.
+
+| Tekst                    | Pierwsza runda | Druga runda |
+| ------------------------ | -------------: | ----------: |
+| Termin (komputer)        |         6,13:1 |     11,39:1 |
+| Wpłata (komputer)        |         6,11:1 |     11,35:1 |
+| Apartamenty testowe · B1 |         5,77:1 |     10,73:1 |
+| Umowa do                 |         5,63:1 |     10,46:1 |
+| Terminowość              |         5,56:1 |     10,34:1 |
+
+Zrzuty i pomiary drugiej rundy znajdują się lokalnie w `data/contrast-review/revision-2/{before,after}`. Po tej ocenie użytkownik wyraźnie polecił wdrożenie i wyłączenie komputera. Zachowanie teł fioletowych przycisków publicznych formularzy i opisane wyżej wyjątki pozostają zaakceptowane.

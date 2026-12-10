@@ -14,6 +14,7 @@
   /* Text-only contrast tokens. Surface, border and chart-series colors stay unchanged. */
   --text-muted: var(--t2);
   --text-subtle: #8f8fbd;
+  --text-label: #c7c7e2;
   --text-violet: #a78bfa;
   --text-rose: #fb7185;
 
@@ -4591,6 +4592,22 @@ select.slim {
 .chip-r svg,
 .tb-danger svg {
   color: var(--rose);
+}
+
+/* Brighter column headings and location labels, without changing financial values. */
+.t th,
+.t-responsive td::before,
+.tenant-row-head,
+.rooms-row.head > div,
+.t-sub,
+.ou-room,
+.pc-addr,
+.tr-mini,
+.rr-code,
+.unit-badge,
+.t td[data-label='Lokal'],
+.t td[data-dashboard-unit] {
+  color: var(--text-label);
 }
 
 @media (max-width: 640px) {
