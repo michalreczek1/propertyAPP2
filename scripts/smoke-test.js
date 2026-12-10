@@ -261,7 +261,10 @@ async function main() {
   });
   await check('DEL  late payment fixture', async () => {
     if (latePaymentId)
-      expect((await api('DELETE', `/api/payments/${latePaymentId}`)).ok, 'payment delete failed');
+      expect(
+        (await api('DELETE', `/api/payments/${latePaymentId}`)).status === 409,
+        'paid history must be protected',
+      );
     if (lateTenantId)
       expect((await api('DELETE', `/api/tenants/${lateTenantId}`)).ok, 'tenant delete failed');
     return 'ok';

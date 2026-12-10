@@ -92,10 +92,18 @@ function run() {
   let updatedPayment = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   assert.equal(updatedPayment.status, 'paid');
   assert.equal(updatedPayment.total_paid, 1500);
+  db.prepare('UPDATE payments SET total_paid = total_paid + 300 WHERE id = ?').run(paymentId);
   banking.undoMatch(req, transaction.id);
   updatedPayment = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
-  assert.equal(updatedPayment.status, 'pending');
-  assert.equal(updatedPayment.total_paid, 0);
+  assert.equal(updatedPayment.status, 'partial');
+  assert.equal(updatedPayment.total_paid, 300, 'Undo must preserve later manual receipts');
+  assert.deepEqual(
+    db
+      .prepare('SELECT amount FROM payment_entries WHERE payment_id = ? ORDER BY id')
+      .all(paymentId)
+      .map((e) => e.amount),
+    [1500, 300, -1500],
+  );
 
   const duplicate = banking.importTransactions(req, file, 'Bank testowy');
   assert.equal(duplicate.imported, 0);

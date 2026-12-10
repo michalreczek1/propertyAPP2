@@ -4,9 +4,10 @@ const path = require('path');
 const router = require('express').Router();
 const PDFDocument = require('pdfkit');
 const db = require('../db');
+const { statusExpr, balanceExpr } = require('../utils/payment-balance');
 const { currentPeriod, periodLabel } = require('../utils/period');
 const { fmtPLN } = require('../utils/money');
-const { monthlyFinanceSummary } = require('../services/finance-summary');
+const { monthlyFinanceSummary, cashFlowForPeriod } = require('../services/finance-summary');
 const { canSeeAll, ownerId } = require('../utils/scope');
 
 function csvEscape(v) {
@@ -65,11 +66,11 @@ router.get('/payments.csv', (req, res) => {
   const rows = db
     .prepare(
       `
-    SELECT pm.period, t.name AS tenant, pr.name AS property, u.name AS unit, u.code,
+    SELECT pm.period, COALESCE(pm.tenant_name_snapshot, t.name) AS tenant, pr.name AS property, u.name AS unit, u.code,
            pm.due_date, pm.paid_date, pm.rent_amount, pm.media_amount, pm.other_amount,
            COALESCE(pm.late_fee_amount, 0) AS late_fee_amount,
            COALESCE(pm.late_fee_paid, 0) AS late_fee_paid,
-           pm.total_paid, pm.status, pm.notes
+           pm.total_paid, ${statusExpr('pm')} AS status, ${balanceExpr('pm')} AS balance, pm.notes
     FROM payments pm
     LEFT JOIN tenants t ON t.id = pm.tenant_id
     LEFT JOIN units u ON u.id = pm.unit_id
@@ -98,6 +99,7 @@ router.get('/payments.csv', (req, res) => {
     'paid',
     'status',
     'notes',
+    'balance',
   ];
   const lines = [header.join(',')];
   for (const r of rows) {
@@ -118,6 +120,7 @@ router.get('/payments.csv', (req, res) => {
         r.total_paid,
         r.status,
         r.notes || '',
+        r.balance,
       ]
         .map(csvEscape)
         .join(','),
@@ -128,6 +131,22 @@ router.get('/payments.csv', (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="payments-${period}.csv"`);
   // BOM dla Excela
   res.send('﻿' + lines.join('\n'));
+});
+
+router.get('/receipts.csv', (req, res) => {
+  const period = req.query.period || currentPeriod();
+  const cash = cashFlowForPeriod(db, period, req);
+  const lines = [['received_on', 'charge_period', 'tenant', 'contract_id', 'amount'].join(',')];
+  for (const entry of cash.entries) {
+    lines.push(
+      [entry.received_on, entry.period, entry.tenant_name, entry.contract_id, entry.amount]
+        .map(csvEscape)
+        .join(','),
+    );
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="wplywy-${period}.csv"`);
+  res.send('\uFEFF' + lines.join('\n'));
 });
 
 router.get('/report.pdf', (req, res) => {
@@ -151,11 +170,18 @@ router.get('/report.pdf', (req, res) => {
   doc.moveDown();
   doc.fillColor('#1a1d23');
 
-  doc.font(fonts.bold).fontSize(14).text('Podsumowanie');
+  doc.font(fonts.bold).fontSize(14).text('Wpływy według daty otrzymania');
   doc
     .font(fonts.regular)
     .fontSize(11)
-    .text(`Przychód zatwierdzony: ${fmtPLN(summary.revenue.gross)} PLN`);
+    .text(`Otrzymano w miesiącu: ${fmtPLN(summary.cash_flow.received)} PLN`);
+  doc.text(`Wpłaty bez znanej daty (wszystkie okresy): ${fmtPLN(summary.cash_flow.unknown_date.amount)} PLN`);
+  doc.moveDown();
+  doc.font(fonts.bold).fontSize(14).text('Rozliczenie według okresu należności');
+  doc
+    .font(fonts.regular)
+    .fontSize(11)
+    .text(`Wpłaty na należności tego okresu: ${fmtPLN(summary.revenue.gross)} PLN`);
   doc.text(`  - Czynsz zatwierdzony: ${fmtPLN(summary.revenue.rent_paid)} PLN`);
   doc.text(`  - Media + czynsz w przychodach: ${fmtPLN(summary.revenue.media)} PLN`);
   doc.text(`  - Inne zatwierdzone: ${fmtPLN(summary.revenue.other_paid || 0)} PLN`);

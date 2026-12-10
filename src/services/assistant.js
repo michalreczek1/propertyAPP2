@@ -1,4 +1,5 @@
 'use strict';
+const { statusExpr } = require('../utils/payment-balance');
 
 const crypto = require('crypto');
 const { z } = require('zod');
@@ -10,11 +11,7 @@ const { isRevenueShortfallQuestion } = require('./ai-metrics');
 const { previewPaymentReminder, sendPaymentReminder } = require('./notifications');
 const { todayLocalISO, parsePolishMonthYear, previousPeriod, periodLabel } = require('../utils/period');
 const { canAccessPayment, ownerId } = require('../utils/scope');
-const {
-  contractsEndingWithinDays,
-  decorateContractsWithTerms,
-  effectiveContractsForPeriod,
-} = require('../utils/contract-amendments');
+const { contractsEndingWithinDays, decorateContractsWithTerms } = require('../utils/contract-amendments');
 
 const GROQ_BASE_URL = process.env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1';
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
@@ -413,9 +410,9 @@ function scopedPaymentRows(req, period) {
   return db
     .prepare(
       `
-    SELECT p.id AS payment_id, p.period, p.tenant_id, p.unit_id, p.status, p.due_date,
+    SELECT p.id AS payment_id, p.period, p.tenant_id, p.unit_id, ${statusExpr('p')} AS status, p.due_date,
            p.paid_date, p.rent_amount, p.media_amount, p.other_amount, p.total_paid,
-           t.name AS tenant_name, t.phone, t.sms_consent, t.sms_disabled,
+           COALESCE(p.tenant_name_snapshot, t.name) AS tenant_name, t.phone, t.sms_consent, t.sms_disabled,
            u.name AS unit_name, u.code AS unit_code, pr.id AS property_id, pr.name AS property_name
     FROM payments p
     LEFT JOIN tenants t ON t.id = p.tenant_id
@@ -1387,8 +1384,7 @@ function itemTenant(row, subtitle) {
 }
 
 function paidValue(row) {
-  const expected = amount(row);
-  if (row.status === 'paid') return Number(row.total_paid || 0) > 0 ? Number(row.total_paid || 0) : expected;
+  if (row.status === 'paid') return Number(row.total_paid || 0);
   if (row.status === 'partial') return Number(row.total_paid || 0);
   return Math.max(0, Number(row.total_paid || 0));
 }
@@ -3147,7 +3143,7 @@ function previewFillMissingPropertyPayments(req, model, message, period) {
   const rows = db
     .prepare(
       `
-    SELECT pm.*, t.name AS tenant_name, u.code AS unit_code, p.name AS property_name
+    SELECT pm.*, ${statusExpr('pm')} AS status, COALESCE(pm.tenant_name_snapshot, t.name) AS tenant_name, u.code AS unit_code, p.name AS property_name
     FROM payments pm
     JOIN units u ON u.id = pm.unit_id
     JOIN properties p ON p.id = u.property_id
@@ -3461,7 +3457,9 @@ function markPaymentPaid(req, paymentId, paidDate) {
     err.status = 404;
     throw err;
   }
-  const total = amount(cur);
+  // Full settlement adds only the remaining balance. Existing receipts and overpayments survive.
+  const total = Math.max(Number(cur.total_paid || 0), amount(cur));
+  if (total === Number(cur.total_paid || 0)) return cur;
   let lateFeeAmount = Number(cur.late_fee_amount || 0);
   if (!Number(cur.late_fee_manual || 0)) lateFeeAmount = isLatePayment(cur, paidDate) ? LATE_FEE_AMOUNT : 0;
   const lateFeePaid = Math.min(lateFeeAmount, Math.max(0, Number(cur.late_fee_paid || 0)));
@@ -3600,49 +3598,7 @@ function createAuditTasks(req, action) {
 }
 
 function generatePayments(req, period) {
-  const fallbackDueDay = 10;
-  const monthEndDate = monthEnd(period);
-  const uid = ownerId(req);
-  const scoped = req.user && req.user.id && req.user.role !== 'admin';
-  const tx = db.transaction(() => {
-    const contractRows = db
-      .prepare(
-        `
-      SELECT * FROM contracts
-      WHERE status = 'active'
-        AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
-        ${scoped ? 'AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.owner_user_id = ?)' : ''}
-      ORDER BY unit_id
-    `,
-      )
-      .all(monthEndDate, ...(scoped ? [uid] : []));
-    const contracts = effectiveContractsForPeriod(db, contractRows, period);
-    const upsert = db.prepare(`
-      INSERT INTO payments (owner_user_id,period,tenant_id,unit_id,due_day,due_date,rent_amount,media_amount,late_fee_amount,late_fee_paid,late_fee_manual,total_paid,status,source)
-      VALUES (@owner_user_id,@period,@tenant_id,@unit_id,@due_day,@due_date,@rent_amount,@media_amount,0,0,0,0,'pending','assistant')
-      ON CONFLICT DO NOTHING
-    `);
-    let created = 0;
-    let skipped = 0;
-    for (const c of contracts) {
-      const terms = c.current_terms;
-      const dueDay = terms.pay_by_day || fallbackDueDay;
-      const result = upsert.run({
-        owner_user_id: uid,
-        period,
-        tenant_id: c.tenant_id,
-        unit_id: c.unit_id,
-        due_day: dueDay,
-        due_date: `${period}-${String(Math.min(dueDay, Number(monthEndDate.slice(8)))).padStart(2, '0')}`,
-        rent_amount: terms.rent || 0,
-        media_amount: terms.media_advance || 0,
-      });
-      if (result.changes) created += 1;
-      else skipped += 1;
-    }
-    return { period, created, skipped, source_counts: { contracts: contracts.length } };
-  });
-  return tx();
+  return require('./monthly-charges').generateMonthlyCharges(db, req, period);
 }
 
 async function executeClaimedAssistantAction(req, action) {

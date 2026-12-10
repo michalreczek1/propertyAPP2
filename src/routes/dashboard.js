@@ -1,6 +1,7 @@
 'use strict';
 const router = require('express').Router();
 const db = require('../db');
+const { balanceExpr, overdueExpr, decoratePayment } = require('../utils/payment-balance');
 const { currentPeriod, isValidPeriod } = require('../utils/period');
 const { monthlyFinanceSummary } = require('../services/finance-summary');
 const { contractsEndingWithinDays } = require('../utils/contract-amendments');
@@ -46,7 +47,7 @@ router.get('/', (req, res) => {
   const currentPayments = db
     .prepare(
       `
-    SELECT p.*, t.name AS tenant_name, t.avatar_color, u.name AS unit_name, u.code AS unit_code,
+    SELECT p.*, COALESCE(p.tenant_name_snapshot, t.name) AS tenant_name, t.avatar_color, u.name AS unit_name, u.code AS unit_code,
            pr.name AS property_name
     FROM payments p
     LEFT JOIN tenants t ON t.id = p.tenant_id
@@ -63,11 +64,11 @@ router.get('/', (req, res) => {
   const overdue = db
     .prepare(
       `
-    SELECT COUNT(*) AS c, COALESCE(SUM(rent_amount + media_amount + other_amount - total_paid), 0) AS amount
+    SELECT COUNT(*) AS c, COALESCE(SUM(${balanceExpr('pm')}), 0) AS amount
     FROM payments pm
     LEFT JOIN units u ON u.id = pm.unit_id
     LEFT JOIN properties pr ON pr.id = u.property_id
-    WHERE pm.status='overdue'
+    WHERE ${overdueExpr('pm')}
       ${scoped ? 'AND pm.owner_user_id = ?' : ''}
   `,
     )
@@ -105,7 +106,8 @@ router.get('/', (req, res) => {
     net_for_owner: summary.net_for_owner,
     occupancy,
     units: occUnits,
-    current_payments: currentPayments,
+    current_payments: currentPayments.map(decoratePayment),
+    cash_flow: summary.cash_flow,
     alerts: {
       overdue_count: overdue.c,
       overdue_amount: overdue.amount,

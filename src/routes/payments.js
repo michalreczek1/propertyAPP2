@@ -3,9 +3,11 @@ const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
 const { validate } = require('../middleware/validate');
-const { dueDate, currentPeriod, todayLocalISO, isValidPeriod } = require('../utils/period');
+const { dueDate, currentPeriod, isValidPeriod } = require('../utils/period');
 const { assertRefs, canAccessPayment, ownerId } = require('../utils/scope');
-const { effectiveContractsForPeriod } = require('../utils/contract-amendments');
+const { generateMonthlyCharges } = require('../services/monthly-charges');
+
+const { statusExpr, decoratePayment } = require('../utils/payment-balance');
 
 const LATE_FEE_AMOUNT = 50;
 
@@ -38,10 +40,6 @@ const LateFeeSettlementSchema = z.object({
 function num(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
-}
-
-function baseAmount(row) {
-  return num(row.rent_amount) + num(row.media_amount) + num(row.other_amount);
 }
 
 function isLatePayment(row) {
@@ -81,17 +79,13 @@ function hasManualLateFeeChange(body, previous) {
   );
 }
 
-function expectedAmount(row) {
-  return baseAmount(row);
-}
-
 function paymentJoinSql(where = '') {
   return `
     SELECT p.*,
       (p.rent_amount + p.media_amount + p.other_amount) AS expected_total,
       (p.rent_amount + p.media_amount + p.other_amount + COALESCE(p.late_fee_amount, 0)) AS expected_with_late_fee,
       MAX(COALESCE(p.late_fee_amount, 0) - COALESCE(p.late_fee_paid, 0), 0) AS late_fee_balance,
-      t.name AS tenant_name, t.avatar_color,
+      COALESCE(p.tenant_name_snapshot, t.name) AS tenant_name, t.avatar_color,
       u.name AS unit_name, u.code AS unit_code,
       pr.name AS property_name, pr.district
     FROM payments p
@@ -122,7 +116,7 @@ router.get('/', (req, res) => {
     params.push(req.query.to_period);
   }
   if (req.query.status) {
-    where.push('p.status = ?');
+    where.push(`${statusExpr('p')} = ?`);
     params.push(req.query.status);
   }
   if (req.query.tenant_id) {
@@ -148,7 +142,12 @@ router.get('/', (req, res) => {
   }
   const sql =
     paymentJoinSql(where.length ? 'WHERE ' + where.join(' AND ') : '') + ' ORDER BY p.period DESC, p.unit_id';
-  res.json(db.prepare(sql).all(...params));
+  res.json(
+    db
+      .prepare(sql)
+      .all(...params)
+      .map(decoratePayment),
+  );
 });
 
 router.get('/periods', (req, res) => {
@@ -158,7 +157,7 @@ router.get('/periods', (req, res) => {
       `
     SELECT period, COUNT(*) AS payments_count,
            SUM(p.total_paid) AS total,
-           SUM(CASE WHEN p.status='paid' THEN 1 ELSE 0 END) AS paid_count
+           SUM(CASE WHEN ${statusExpr('p')}='paid' THEN 1 ELSE 0 END) AS paid_count
     FROM payments p
     LEFT JOIN units u ON u.id = p.unit_id
     LEFT JOIN properties pr ON pr.id = u.property_id
@@ -176,7 +175,7 @@ router.get('/:id', (req, res) => {
   if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   const r = db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id);
   if (!r) return res.status(404).json({ error: 'not_found' });
-  res.json(r);
+  res.json(decoratePayment(r));
 });
 
 router.post('/', validate(PaymentSchema), (req, res) => {
@@ -203,7 +202,7 @@ router.post('/', validate(PaymentSchema), (req, res) => {
       late_fee_resolution: b.late_fee_resolution || (b.late_fee_paid > 0 ? 'partial' : 'unpaid'),
       notes: b.notes || null,
     });
-  res.status(201).json(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(r.lastInsertRowid));
+  res.status(201).json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(r.lastInsertRowid)));
 });
 
 router.put('/:id', validate(PaymentSchema.partial()), (req, res) => {
@@ -212,6 +211,22 @@ router.put('/:id', validate(PaymentSchema.partial()), (req, res) => {
     return res.status(404).json({ error: 'related_not_found' });
   const cur = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
   if (!cur) return res.status(404).json({ error: 'not_found' });
+  if (
+    ['total_paid', 'paid_date'].some(
+      (key) => req.body[key] !== undefined && (req.body[key] || null) !== (cur[key] || null),
+    )
+  ) {
+    return res.status(409).json({ error: 'Użyj akcji Zaksięguj wpłatę. Historia wpłat jest zachowywana.' });
+  }
+  if (
+    ['tenant_id', 'unit_id', 'period'].some(
+      (key) => req.body[key] !== undefined && req.body[key] !== cur[key],
+    )
+  ) {
+    return res
+      .status(409)
+      .json({ error: 'Nie można zmieniać przypisania historycznej należności. Utwórz nową pozycję.' });
+  }
   const next = { ...cur, ...req.body };
   if (req.body.due_date === undefined && (req.body.due_day !== undefined || req.body.period !== undefined)) {
     next.due_date = next.due_day ? dueDate(next.period, next.due_day) : null;
@@ -219,6 +234,7 @@ router.put('/:id', validate(PaymentSchema.partial()), (req, res) => {
   Object.assign(next, normalizeLateFee(next, cur, hasManualLateFeeChange(req.body, cur)));
   const patch = {
     ...req.body,
+    status: decoratePayment(next).status,
     due_date: next.due_date,
     late_fee_amount: next.late_fee_amount,
     late_fee_paid: next.late_fee_paid,
@@ -247,7 +263,7 @@ router.put('/:id', validate(PaymentSchema.partial()), (req, res) => {
   const sql = `UPDATE payments SET ${fields.map((f) => `${f}=?`).join(',')} WHERE id = ?`;
   const r = db.prepare(sql).run(...fields.map((f) => (patch[f] === '' ? null : patch[f])), req.params.id);
   if (!r.changes) return res.status(404).json({ error: 'not_found' });
-  res.json(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id));
+  res.json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id)));
 });
 
 router.put('/:id/late-fee', validate(LateFeeSettlementSchema), (req, res) => {
@@ -282,202 +298,98 @@ router.put('/:id/late-fee', validate(LateFeeSettlementSchema), (req, res) => {
   `,
   ).run(paid, resolution, notes || null, req.params.id);
 
-  res.json(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id));
+  res.json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id)));
 });
 
-router.put('/:id/mark-paid', (req, res) => {
+const ReceiptSchema = z.object({
+  amount: z.coerce
+    .number()
+    .positive()
+    .max(100000000)
+    .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 0.00001),
+  received_on: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((v) => {
+      const d = new Date(v + 'T00:00:00Z');
+      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+    }),
+  request_key: z.string().uuid(),
+});
+router.get('/:id/entries', (req, res) => {
   if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
-  const cur = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
-  if (!cur) return res.status(404).json({ error: 'not_found' });
-  const today = (req.body && req.body.paid_date) || todayLocalISO();
-  const next = { ...cur, status: 'paid', paid_date: today };
-  if (!num(cur.late_fee_manual)) {
-    next.late_fee_amount = isLatePayment(next) ? LATE_FEE_AMOUNT : 0;
-  }
-  next.total_paid = expectedAmount(next);
-  Object.assign(next, normalizeLateFee(next, cur, false));
-  const r = db
-    .prepare(
-      `
-    UPDATE payments
-    SET status='paid', paid_date=?, total_paid=?, late_fee_amount=?, late_fee_paid=?, late_fee_manual=?
-    WHERE id=?
-  `,
+  res.json(db.prepare('SELECT * FROM payment_entries WHERE payment_id = ? ORDER BY id').all(req.params.id));
+});
+router.post('/:id/receipts', validate(ReceiptSchema), (req, res) => {
+  if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  const b = req.body;
+  const duplicate = db
+    .prepare('SELECT * FROM payment_receipt_requests WHERE request_key = ?')
+    .get(b.request_key);
+  if (duplicate) {
+    if (
+      duplicate.payment_id !== Number(req.params.id) ||
+      duplicate.amount !== b.amount ||
+      duplicate.received_on !== b.received_on
     )
-    .run(
-      today,
-      next.total_paid,
-      next.late_fee_amount,
-      next.late_fee_paid,
-      next.late_fee_manual,
-      req.params.id,
-    );
-  if (!r.changes) return res.status(404).json({ error: 'not_found' });
-  res.json(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id));
-});
-
-router.put('/:id/toggle-paid', (req, res) => {
-  if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
-  const cur = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
-  if (!cur) return res.status(404).json({ error: 'not_found' });
-  const today = (req.body && req.body.paid_date) || todayLocalISO();
-  if (cur.status === 'paid') {
-    const next = { ...cur, status: 'pending', paid_date: null, total_paid: 0 };
-    Object.assign(next, normalizeLateFee(next, cur, false));
-    db.prepare(
-      `UPDATE payments SET status='pending', paid_date=NULL, total_paid=0, late_fee_amount=?, late_fee_paid=?, late_fee_manual=? WHERE id=?`,
-    ).run(next.late_fee_amount, next.late_fee_paid, next.late_fee_manual, req.params.id);
-  } else {
-    const next = { ...cur, status: 'paid', paid_date: today };
-    if (!num(cur.late_fee_manual)) {
-      next.late_fee_amount = isLatePayment(next) ? LATE_FEE_AMOUNT : 0;
-    }
-    next.total_paid = expectedAmount(next);
-    Object.assign(next, normalizeLateFee(next, cur, false));
-    db.prepare(
-      `UPDATE payments SET status='paid', paid_date=?, total_paid=?, late_fee_amount=?, late_fee_paid=?, late_fee_manual=? WHERE id=?`,
-    ).run(
-      today,
-      next.total_paid,
-      next.late_fee_amount,
-      next.late_fee_paid,
-      next.late_fee_manual,
-      req.params.id,
-    );
+      return res.status(409).json({ error: 'request_key_conflict' });
+    return res.json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id)));
   }
-  res.json(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id));
+  db.transaction(() => {
+    const cur = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+    const next = {
+      ...cur,
+      total_paid: Math.round((cur.total_paid + b.amount) * 100) / 100,
+      paid_date: b.received_on,
+      status: 'partial',
+    };
+    Object.assign(next, normalizeLateFee(next, cur));
+    db.prepare('UPDATE payments SET total_paid = ?, paid_date = ?, late_fee_amount = ? WHERE id = ?').run(
+      next.total_paid,
+      b.received_on,
+      next.late_fee_amount,
+      cur.id,
+    );
+    db.prepare(
+      'INSERT INTO payment_receipt_requests(request_key, payment_id, amount, received_on) VALUES (?, ?, ?, ?)',
+    ).run(b.request_key, cur.id, b.amount, b.received_on);
+  })();
+  res.status(201).json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(req.params.id)));
 });
-
+for (const action of ['mark-paid', 'toggle-paid']) {
+  router.put('/:id/' + action, (req, res) =>
+    res.status(409).json({ error: 'Użyj akcji Zaksięguj wpłatę z kwotą i datą.' }),
+  );
+}
 router.post('/approve-month', (req, res) => {
   const period = req.body && req.body.period;
-  if (!period || !/^\d{4}-\d{2}$/.test(period)) return res.status(400).json({ error: 'invalid_period' });
+  if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });
   const scoped = req.user && req.user.id && req.user.role !== 'admin';
-  const today = (req.body && req.body.paid_date) || todayLocalISO();
-  const r = db
+  const result = db
     .prepare(
-      `
-    UPDATE payments
-    SET status='paid',
-        paid_date=?,
-        late_fee_amount=CASE
-          WHEN COALESCE(late_fee_manual, 0) = 1 THEN COALESCE(late_fee_amount, 0)
-          WHEN due_date IS NOT NULL AND DATE(?) > DATE(due_date) THEN ?
-          ELSE 0
-        END,
-        late_fee_paid=CASE
-          WHEN COALESCE(late_fee_manual, 0) = 1 THEN MIN(COALESCE(late_fee_paid, 0), COALESCE(late_fee_amount, 0))
-          WHEN due_date IS NOT NULL AND DATE(?) > DATE(due_date) THEN 0
-          ELSE 0
-        END,
-        total_paid=(rent_amount + media_amount + other_amount)
-    WHERE period = ? AND status IN ('pending','overdue')
-      ${scoped ? 'AND owner_user_id = ?' : ''}
-  `,
+      `UPDATE payments SET closed_at = CURRENT_TIMESTAMP
+    WHERE period = ? AND closed_at IS NULL ${scoped ? 'AND owner_user_id = ?' : ''}`,
     )
-    .run(today, today, LATE_FEE_AMOUNT, today, period, ...(scoped ? [req.user.id] : []));
-  res.json({ period, updated: r.changes });
+    .run(period, ...(scoped ? [req.user.id] : []));
+  res.json({ period, updated: result.changes });
 });
 
 router.delete('/:id', (req, res) => {
   if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
+  if (db.prepare('SELECT 1 FROM payment_entries WHERE payment_id = ?').get(req.params.id))
+    return res.status(409).json({ error: 'Należność ma historię wpłat i nie może zostać usunięta.' });
   const r = db.prepare('DELETE FROM payments WHERE id = ?').run(req.params.id);
   if (!r.changes) return res.status(404).json({ error: 'not_found' });
   res.json({ ok: true });
 });
 
-router.post('/generate-month', (req, res) => {
+router.post(['/generate-month', '/preview-month'], (req, res) => {
+  const preview = req.path === '/preview-month';
   const period = (req.body && req.body.period) || currentPeriod();
-  if (!/^\d{4}-\d{2}$/.test(period)) return res.status(400).json({ error: 'invalid_period' });
+  if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });
   const fallbackDueDay = Number(req.body && req.body.default_due_day) || 10;
   if (fallbackDueDay < 1 || fallbackDueDay > 31) return res.status(400).json({ error: 'invalid_due_day' });
-  const monthEnd = dueDate(period, 31);
-  const scoped = req.user && req.user.id && req.user.role !== 'admin';
-  const uid = ownerId(req);
-  const tx = db.transaction(() => {
-    const contractRows = db
-      .prepare(
-        `
-      SELECT * FROM contracts
-      WHERE status = 'active'
-        AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
-        ${scoped ? 'AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.owner_user_id = ?)' : ''}
-      ORDER BY unit_id
-    `,
-      )
-      .all(monthEnd, ...(scoped ? [uid] : []));
-    const contracts = effectiveContractsForPeriod(db, contractRows, period);
-    const contractUnitIds = new Set(contracts.map((contract) => Number(contract.unit_id)));
-    const tenantFallbacks = db
-      .prepare(
-        `
-      SELECT
-        t.id AS tenant_id,
-        t.current_unit_id AS unit_id,
-        COALESCE(u.base_rent, 0) AS rent_amount,
-        COALESCE(u.base_media, 0) AS media_amount
-      FROM tenants t
-      JOIN units u ON u.id = t.current_unit_id
-      JOIN properties p ON p.id = u.property_id
-      WHERE t.status = 'active'
-        AND t.current_unit_id IS NOT NULL
-        ${scoped ? 'AND t.owner_user_id = ? AND p.owner_user_id = ?' : ''}
-      ORDER BY t.current_unit_id
-    `,
-      )
-      .all(...(scoped ? [uid, uid] : []))
-      .filter((tenant) => !contractUnitIds.has(Number(tenant.unit_id)));
-    let created = 0,
-      skipped = 0;
-    const upsert = db.prepare(`
-      INSERT INTO payments (owner_user_id,period,tenant_id,unit_id,due_day,due_date,rent_amount,media_amount,late_fee_amount,late_fee_paid,late_fee_manual,total_paid,status,source)
-      VALUES (@owner_user_id,@period,@tenant_id,@unit_id,@due_day,@due_date,@rent_amount,@media_amount,0,0,0,0,'pending',@source)
-      ON CONFLICT DO NOTHING
-    `);
-
-    function insertPayment(row, source) {
-      const dueDay = row.due_day || fallbackDueDay;
-      const r = upsert.run({
-        period,
-        owner_user_id: uid,
-        tenant_id: row.tenant_id,
-        unit_id: row.unit_id,
-        due_day: dueDay,
-        due_date: dueDate(period, dueDay),
-        rent_amount: row.rent_amount || row.rent || 0,
-        media_amount: row.media_amount || row.media_advance || 0,
-        source,
-      });
-      if (r.changes) created++;
-      else skipped++;
-    }
-
-    for (const c of contracts) {
-      const terms = c.current_terms;
-      insertPayment(
-        {
-          tenant_id: c.tenant_id,
-          unit_id: c.unit_id,
-          due_day: terms.pay_by_day || 31,
-          rent_amount: terms.rent || 0,
-          media_amount: terms.media_advance || 0,
-        },
-        'contract',
-      );
-    }
-    for (const t of tenantFallbacks) {
-      insertPayment(t, 'tenant');
-    }
-    return {
-      created,
-      skipped,
-      source_counts: {
-        contracts: contracts.length,
-        tenants: tenantFallbacks.length,
-      },
-      fallback_used: tenantFallbacks.length > 0,
-    };
-  });
-  res.json({ period, ...tx() });
+  res.json(generateMonthlyCharges(db, req, period, fallbackDueDay, preview));
 });
 
 module.exports = router;

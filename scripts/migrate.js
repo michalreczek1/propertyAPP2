@@ -1016,6 +1016,10 @@ applyMigration('2026-09-24-017-account-codes', () => {
     CREATE INDEX IF NOT EXISTS idx_account_codes_expiry ON account_codes(expires_at);
   `);
 });
+applyMigration('2026-12-10-018-payment-history', () => {
+  require('../src/services/payment-history-migration')(db);
+});
+
 console.log('✓ Schemat bazy gotowy:', db.name);
 console.log(
   '  Tabele:',

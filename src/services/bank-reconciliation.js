@@ -449,10 +449,13 @@ function undoMatch(req, transactionId) {
     .get(match.payment_id, match.id);
   if (later) throw Object.assign(new Error('newer_bank_match_exists'), { status: 409 });
   return db.transaction(() => {
+    const payment = scopedPayment(match.payment_id, uid);
+    const total = Math.round((Number(payment.total_paid) - match.applied_amount) * 100) / 100;
+    if (total < 0) throw Object.assign(new Error('bank_reversal_exceeds_balance'), { status: 409 });
     db.prepare('UPDATE payments SET total_paid = ?, status = ?, paid_date = ? WHERE id = ?').run(
-      match.previous_total_paid,
-      match.previous_status,
-      match.previous_paid_date,
+      total,
+      total >= payment.expected_total ? 'paid' : total > 0 ? 'partial' : 'pending',
+      new Date().toISOString().slice(0, 10),
       match.payment_id,
     );
     db.prepare('DELETE FROM bank_matches WHERE id = ?').run(match.id);

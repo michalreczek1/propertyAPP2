@@ -1,6 +1,7 @@
 'use strict';
 const router = require('express').Router();
 const db = require('../db');
+const { overdueExpr } = require('../utils/payment-balance');
 const { currentPeriod, isValidPeriod } = require('../utils/period');
 const { monthlyFinanceSummary, paidPartExpr } = require('../services/finance-summary');
 const { canSeeAll, ownerId } = require('../utils/scope');
@@ -35,6 +36,7 @@ router.get('/', (req, res) => {
   res.json({
     period: summary.period,
     period_label: summary.period_label,
+    cash_flow: summary.cash_flow,
     properties: summary.properties,
     totals: summary.totals,
     per_unit: summary.per_unit,
@@ -206,7 +208,7 @@ router.get('/owner-statement', (req, res) => {
        LEFT JOIN units u ON u.id = pm.unit_id
        LEFT JOIN properties p ON p.id = u.property_id
        WHERE pm.period BETWEEN ? AND ?
-         AND pm.status IN ('pending', 'overdue', 'partial')
+         AND ${overdueExpr('pm')}
          ${paymentScope}`,
     )
     .get(from, to, ...paymentParams);

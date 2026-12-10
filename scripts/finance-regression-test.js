@@ -39,6 +39,8 @@ db.exec(`
   );
   CREATE TABLE payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_name_snapshot TEXT,
+    contract_id INTEGER,
     period TEXT NOT NULL,
     tenant_id INTEGER,
     unit_id INTEGER,
@@ -57,6 +59,7 @@ db.exec(`
     notes TEXT,
     source TEXT DEFAULT 'manual'
   );
+  CREATE TABLE payment_entries (id INTEGER PRIMARY KEY, payment_id INTEGER, amount REAL, received_on TEXT);
   CREATE TABLE expenses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     property_id INTEGER,

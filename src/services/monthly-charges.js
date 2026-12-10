@@ -1,0 +1,132 @@
+'use strict';
+const { dueDate } = require('../utils/period');
+const { ownerId } = require('../utils/scope');
+const { effectiveContractsForPeriod } = require('../utils/contract-amendments');
+function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = false) {
+  const monthEnd = dueDate(period, 31);
+  const scoped = req.user && req.user.id && req.user.role !== 'admin';
+  const uid = ownerId(req);
+  const tx = db.transaction(() => {
+    const contractRows = db
+      .prepare(
+        `
+      SELECT * FROM contracts
+      WHERE status IN ('active', 'ended')
+        AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
+        ${scoped ? 'AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.owner_user_id = ?)' : ''}
+      ORDER BY unit_id
+    `,
+      )
+      .all(monthEnd, ...(scoped ? [uid] : []));
+    const contracts = effectiveContractsForPeriod(db, contractRows, period);
+    const contractUnitIds = new Set(contracts.map((contract) => Number(contract.unit_id)));
+    const tenantFallbacks = db
+      .prepare(
+        `
+      SELECT
+        t.id AS tenant_id,
+        t.current_unit_id AS unit_id,
+        COALESCE(u.base_rent, 0) AS rent_amount,
+        COALESCE(u.base_media, 0) AS media_amount
+      FROM tenants t
+      JOIN units u ON u.id = t.current_unit_id
+      JOIN properties p ON p.id = u.property_id
+      WHERE t.status = 'active'
+        AND t.current_unit_id IS NOT NULL
+        ${scoped ? 'AND t.owner_user_id = ? AND p.owner_user_id = ?' : ''}
+      ORDER BY t.current_unit_id
+    `,
+      )
+      .all(...(scoped ? [uid, uid] : []))
+      .filter((tenant) => !contractUnitIds.has(Number(tenant.unit_id)));
+    const items = [];
+    let created = 0,
+      skipped = 0;
+    const upsert = db.prepare(`
+      INSERT INTO payments (owner_user_id,period,tenant_id,unit_id,contract_id,due_day,due_date,rent_amount,media_amount,late_fee_amount,late_fee_paid,late_fee_manual,total_paid,status,source)
+      VALUES (@owner_user_id,@period,@tenant_id,@unit_id,@contract_id,@due_day,@due_date,@rent_amount,@media_amount,0,0,0,0,'pending',@source)
+      ON CONFLICT DO NOTHING
+    `);
+
+    function insertPayment(row, source) {
+      const dueDay = row.due_day || fallbackDueDay;
+      const data = {
+        period,
+        owner_user_id: uid,
+        contract_id: row.contract_id || null,
+        tenant_id: row.tenant_id,
+        unit_id: row.unit_id,
+        due_day: dueDay,
+        due_date: dueDate(period, dueDay),
+        rent_amount: row.rent_amount || row.rent || 0,
+        media_amount: row.media_amount || row.media_advance || 0,
+        source,
+      };
+      const existing = row.contract_id
+        ? db
+            .prepare(
+              'SELECT id FROM payments WHERE period = ? AND (contract_id = ? OR (contract_id IS NULL AND unit_id = ? AND tenant_id = ?))',
+            )
+            .get(period, row.contract_id, row.unit_id, row.tenant_id)
+        : db
+            .prepare('SELECT id FROM payments WHERE period = ? AND unit_id = ? AND tenant_id = ?')
+            .get(period, row.unit_id, row.tenant_id);
+      items.push({
+        ...data,
+        tenant_name: db.prepare('SELECT name FROM tenants WHERE id = ?').get(row.tenant_id)?.name,
+        start_date: row.start_date,
+        end_date: row.end_date,
+        prorated: !!row.prorated,
+        exists: !!existing,
+      });
+      if (existing) {
+        skipped++;
+        return;
+      }
+      if (preview) {
+        created++;
+        return;
+      }
+      const r = upsert.run(data);
+      if (r.changes) created++;
+      else skipped++;
+    }
+
+    for (const c of contracts) {
+      const terms = c.current_terms;
+      const start = c.start_date && c.start_date > period + '-01' ? c.start_date : period + '-01';
+      const end = terms.end_date && terms.end_date < monthEnd ? terms.end_date : monthEnd;
+      const days = Number(monthEnd.slice(-2));
+      const ratio = (Number(end.slice(-2)) - Number(start.slice(-2)) + 1) / days;
+      insertPayment(
+        {
+          contract_id: c.id,
+          start_date: start,
+          end_date: end,
+          prorated: ratio < 1,
+          tenant_id: c.tenant_id,
+          unit_id: c.unit_id,
+          due_day: terms.pay_by_day || 31,
+          rent_amount: Math.round((terms.rent || 0) * ratio * 100) / 100,
+          media_amount: Math.round((terms.media_advance || 0) * ratio * 100) / 100,
+        },
+        'contract',
+      );
+    }
+    for (const t of tenantFallbacks) {
+      insertPayment(t, 'tenant');
+    }
+    return {
+      created,
+      skipped,
+      items,
+      source_counts: {
+        contracts: contracts.length,
+        tenants: tenantFallbacks.length,
+      },
+      fallback_used: tenantFallbacks.length > 0,
+    };
+  });
+  return { period, ...tx() };
+}
+module.exports = { generateMonthlyCharges };

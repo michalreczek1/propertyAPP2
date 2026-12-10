@@ -62,11 +62,31 @@ npm run migrate
 npm run dev
 ```
 
+## Payment history and reporting
+
+Payments are charges for a rental period. Book a receipt with its amount and actual
+receipt date using the `+` action. Each receipt adds to the balance and has an immutable
+entry; closing a month only records that the month was reviewed. The assistant's
+"mark as paid" action confirms full settlement and adds only the remaining amount,
+preserving earlier receipts and any overpayment.
+
+Reports show both settlement by charge period and cash received by receipt date.
+CSV exports use the same balances and statuses; a separate receipts CSV includes
+receipt dates and charge periods. Late fees remain separately settled.
+
+Migration preserves existing `total_paid` as a legacy opening entry with the recorded
+date, when present. It cannot reconstruct earlier individual receipts or money already
+overwritten before migration. Unknown dates remain explicitly unknown and are excluded
+from dated cash totals. Tenant names are captured on charges; generated charges also
+retain the contract ID. Contract turnover has a preview with separate, daily prorated
+charges. Whole-account erasure remains an explicit administrator operation.
+
 ## Checks
 
 ```bash
 npm run smoke
 npm run test:finance
+npm run test:payment-history
 npm run test:auth
 npm run test:rental-model
 npm run test:ui

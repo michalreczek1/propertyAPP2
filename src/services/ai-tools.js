@@ -1,4 +1,5 @@
 'use strict';
+const { statusExpr } = require('../utils/payment-balance');
 
 const db = require('../db');
 const { monthlyFinanceSummary } = require('./finance-summary');
@@ -162,9 +163,7 @@ function resolveTenant(req, query) {
 }
 
 function paidValue(row) {
-  const expected =
-    Number(row.rent_amount || 0) + Number(row.media_amount || 0) + Number(row.other_amount || 0);
-  if (row.status === 'paid') return Number(row.total_paid || 0) > 0 ? Number(row.total_paid || 0) : expected;
+  if (row.status === 'paid') return Number(row.total_paid || 0);
   if (row.status === 'partial') return Number(row.total_paid || 0);
   return Math.max(0, Number(row.total_paid || 0));
 }
@@ -174,7 +173,7 @@ function getPaymentRows(req, period) {
   return db
     .prepare(
       `
-    SELECT pm.*, t.name AS tenant_name, u.code AS unit_code, u.name AS unit_name, pr.name AS property_name
+    SELECT pm.*, ${statusExpr('pm')} AS status, COALESCE(pm.tenant_name_snapshot, t.name) AS tenant_name, u.code AS unit_code, u.name AS unit_name, pr.name AS property_name
     FROM payments pm
     LEFT JOIN tenants t ON t.id = pm.tenant_id
     LEFT JOIN units u ON u.id = pm.unit_id

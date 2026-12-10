@@ -707,6 +707,31 @@ async function main() {
     headers: { Cookie: registerCookie },
   });
   expect((await registeredPaymentRead.json()).status === 'pending', 'other user changed registered payment');
+  const receiptBody = { amount: 200, received_on: '2026-06-02', request_key: require('crypto').randomUUID() };
+  for (const endpoint of [
+    `/api/payments/${registeredPaymentId}/entries`,
+    `/api/payments/${registeredPaymentId}/receipts`,
+  ]) {
+    const response = await fetch(base + endpoint, {
+      method: endpoint.endsWith('receipts') ? 'POST' : 'GET',
+      headers: { Cookie: userCookie, 'Content-Type': 'application/json' },
+      ...(endpoint.endsWith('receipts') ? { body: JSON.stringify(receiptBody) } : {}),
+    });
+    expect(response.status === 404, 'receipt history must be scoped to its owner');
+  }
+  const receipt = await fetch(base + `/api/payments/${registeredPaymentId}/receipts`, {
+    method: 'POST',
+    headers: { Cookie: registerCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(receiptBody),
+  });
+  expect(receipt.status === 201, 'owner cannot book a receipt');
+  for (const endpoint of ['/api/reports?period=2026-06', '/api/export/receipts.csv?period=2026-06']) {
+    const response = await fetch(base + endpoint, { headers: { Cookie: userCookie } });
+    expect(
+      !String(await response.text()).includes('Registered Private Tenant'),
+      'cash receipts leaked across owners',
+    );
+  }
   const foreignPropertyForRegistered = await fetch(base + `/api/properties/${userPropertyId}`, {
     headers: { Cookie: registerCookie },
   });

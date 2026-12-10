@@ -160,7 +160,7 @@ const upsertPayment = db.prepare(`
                         rent_amount, media_amount, other_amount, total_paid, status, notes, source)
   VALUES (@period, @tenant_id, @unit_id, @due_day, @due_date, @paid_date,
           @rent_amount, @media_amount, @other_amount, @total_paid, @status, @notes, 'excel')
-  ON CONFLICT(period, unit_id, tenant_id) WHERE unit_id IS NOT NULL AND tenant_id IS NOT NULL DO UPDATE SET
+  ON CONFLICT(period, unit_id, tenant_id) WHERE unit_id IS NOT NULL AND tenant_id IS NOT NULL AND contract_id IS NULL DO UPDATE SET
     due_day     = excluded.due_day,
     due_date    = excluded.due_date,
     paid_date   = COALESCE(excluded.paid_date, payments.paid_date),

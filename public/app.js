@@ -1758,12 +1758,12 @@ async function renderDashboard(root) {
     .reduce((sum, row) => sum + (row.total || 0), 0);
   const noPayments = !d.current_payments || d.current_payments.length === 0;
   const paidCount = (d.current_payments || []).filter((p) => p.status === 'paid').length;
-  const pendingCount = (d.current_payments || []).filter((p) => p.status !== 'paid').length;
+  const pendingCount = (d.current_payments || []).filter((p) => !p.closed_at).length;
 
   setTopbar(
     VIEW_TITLES.dashboard,
     `${periodLabel(State.period)} · wszystkie nieruchomości`,
-    `<button class="tb-btn tb-primary" id="add-payment"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj wpłatę</button>`,
+    `<button class="tb-btn tb-primary" id="add-payment"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj należność</button>`,
   );
 
   root.innerHTML = `
@@ -1824,7 +1824,7 @@ async function renderDashboard(root) {
           <div><div class="ch-title">Płatności bieżącego miesiąca</div>
             <div class="ch-sub">${escapeHtml(periodLabel(State.period))} · ${noPayments ? 'brak harmonogramu' : `${paidCount}/${d.current_payments.length} zatwierdzonych · ${fmtPLN(r.gross)} PLN`}</div></div>
           <div style="display:flex;gap:8px;align-items:center">
-            ${pendingCount > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${State.period}" style="font-size:12px;padding:6px 12px">Zatwierdź miesiąc (${pendingCount})</button>` : ''}
+            ${pendingCount > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${State.period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${pendingCount})</button>` : ''}
             <span class="ch-action" data-go="platnosci">Wszystkie →</span>
           </div>
         </div>
@@ -2169,7 +2169,7 @@ function paymentsTable(rows, withActions, inlineEdit = false) {
   return `
     <table class="t">
       <thead><tr>
-        <th style="width:40px;text-align:center">✓</th>
+        <th style="width:40px;text-align:center" title="Zaksięguj wpłatę">+</th>
         <th>Najemca</th><th>Lokal</th><th>Status</th><th>Termin</th>
         <th>Wpłata</th><th>Czynsz</th><th>Media</th><th>Kara</th><th>Razem bez kar</th>
         ${withActions ? '<th></th>' : ''}
@@ -2189,23 +2189,22 @@ function paymentExpectedTotal(p) {
 
 function paymentRow(p, withActions, inlineEdit = false) {
   const st = STATUS_CHIP[p.status] || STATUS_CHIP.pending;
-  const isPaid = p.status === 'paid';
   const total = paymentExpectedTotal(p);
   const lateBalance = Math.max(0, (p.late_fee_amount || 0) - (p.late_fee_paid || 0));
   const editable = (field, label, content) =>
-    inlineEdit
+    inlineEdit && !['status', 'paid_date', 'total_paid'].includes(field)
       ? `<span role="button" tabindex="0" class="dashboard-cell-edit" data-payment-edit="${p.id}" data-field="${field}" aria-label="Edytuj ${label}">${content}</span>`
       : content;
   return `
     <tr>
       <td style="text-align:center">
-        <input type="checkbox" class="pay-chk" data-pay-id="${p.id}" ${isPaid ? 'checked' : ''} title="Zatwierdź wpłatę">
+        <button type="button" class="icon-btn pay-chk" data-pay-id="${p.id}" title="Zaksięguj wpłatę" aria-label="Zaksięguj wpłatę">+</button>
       </td>
       <td>
         <div class="t-tenant">${avatar(p.tenant_name)}<div><div class="t-name${inlineEdit && p.tenant_id ? ' dashboard-cell-edit' : ''}" ${inlineEdit && p.tenant_id ? `role="button" tabindex="0" data-dashboard-tenant="${p.tenant_id}" aria-label="Edytuj najemcę"` : ''}>${escapeHtml(p.tenant_name || '—')}</div><div class="t-sub">${escapeHtml(p.property_name || '—')}</div></div></div>
       </td>
       <td class="mono${inlineEdit && p.unit_id ? ' dashboard-cell-edit' : ''}" ${inlineEdit && p.unit_id ? `role="button" tabindex="0" data-dashboard-unit="${p.unit_id}" aria-label="Edytuj lokal"` : ''}>${escapeHtml(p.unit_code || p.unit_name || '—')}</td>
-      <td>${editable('status', 'status', `<span class="chip ${st.cls}"><svg viewBox="0 0 24 24">${st.icon}</svg>${st.label}</span>`)}</td>
+      <td>${editable('status', 'status', `<span class="chip ${st.cls}"><svg viewBox="0 0 24 24">${st.icon}</svg>${st.label}</span>`)}${p.closed_at ? '<span class="hint"> · miesiąc zamknięty</span>' : ''}</td>
       <td class="mono">${editable('due_date', 'termin', fmtDateShort(p.due_date))}</td>
       <td class="mono${p.paid_date ? '-e' : ''}">${editable('paid_date', 'datę wpłaty', p.paid_date ? fmtDateShort(p.paid_date) : '—')}</td>
       <td class="mono">${editable('rent_amount', 'czynsz', fmtPLN(p.rent_amount) + ' zł')}</td>
@@ -2311,20 +2310,40 @@ function bindDashboardPaymentEdits(root, payments) {
 }
 
 function bindPaymentChecks() {
-  document.querySelectorAll('input.pay-chk').forEach((cb) => {
-    cb.onclick = async (ev) => {
-      ev.stopPropagation();
-      const id = +cb.dataset.payId;
-      const wasChecked = cb.checked;
-      try {
-        await Api.put(`/payments/${id}/toggle-paid`);
-        toast(wasChecked ? 'Zatwierdzono wpłatę' : 'Cofnięto zatwierdzenie');
-        cb.blur();
-        await render({ preserveScroll: true });
-      } catch (err) {
-        cb.checked = !wasChecked;
-        toast(err.message || 'Błąd', 'err');
-      }
+  document.querySelectorAll('button.pay-chk').forEach((button) => {
+    button.onclick = async () => {
+      const id = Number(button.dataset.payId);
+      const entries = await Api.get('/payments/' + id + '/entries');
+      const requestKey = crypto.randomUUID();
+      formModal({
+        title: 'Zaksięguj wpłatę',
+        fields: [
+          { name: 'amount', label: 'Kwota wpłaty (zł)', type: 'number', step: '0.01', required: true },
+          { name: 'received_on', label: 'Data wpływu', type: 'date', required: true },
+          {
+            name: 'history',
+            label: 'Historia wpłat',
+            type: 'textarea',
+            hint: 'Historia pozostaje zachowana. Nowa kwota zostanie dodana do salda.',
+          },
+        ],
+        initial: {
+          received_on: todayISO(),
+          history: entries
+            .map((e) => (e.received_on || 'Data nieznana') + ' · ' + fmtPLN(e.amount) + ' zł')
+            .join('\n'),
+        },
+        onSubmit: async (body) => {
+          await Api.post('/payments/' + id + '/receipts', {
+            amount: body.amount,
+            received_on: body.received_on,
+            request_key: requestKey,
+          });
+          toast('Zaksięgowano wpłatę');
+          await render({ preserveScroll: true });
+        },
+      });
+      document.querySelector('#m-form [name="history"]').readOnly = true;
     };
   });
 }
@@ -2334,11 +2353,11 @@ function bindApproveMonth() {
     btn.onclick = () => {
       const period = btn.dataset.approveMonth;
       confirmDialog({
-        title: 'Zatwierdź miesiąc',
-        message: `Zatwierdzić wszystkie oczekujące wpłaty za ${periodLabel(period)}? Status zmieni się na „opłacona", kwoty trafią do raportów i podatku.`,
+        title: 'Zamknij miesiąc',
+        message: `Zamknąć rozliczenie za ${periodLabel(period)}? Salda i historia wpłat pozostaną zachowane. Możesz później zaksięgować spóźnioną wpłatę.`,
         onYes: async () => {
           const r = await Api.post('/payments/approve-month', { period });
-          toast(`Zatwierdzono ${r.updated} wpłat`, 'ok');
+          toast(`Zamknięto ${r.updated} pozycji`, 'ok');
           render();
         },
       });
@@ -2347,9 +2366,10 @@ function bindApproveMonth() {
 }
 
 async function doGenerateMonth() {
+  const preview = await Api.post('/payments/preview-month', { period: State.period });
   confirmDialog({
     title: 'Generuj raport',
-    message: `Utworzyć harmonogram wpłat dla wszystkich aktywnych umów na ${periodLabel(State.period)}?`,
+    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
     onYes: async () => {
       const r = await Api.post('/payments/generate-month', { period: State.period });
       toast(`Wygenerowano: ${r.created} (pominięto ${r.skipped})`, 'ok');
@@ -2375,7 +2395,7 @@ async function renderPayments(root) {
   ]);
 
   const overdue = all.filter((p) => p.status === 'overdue');
-  const pending = all.filter((p) => p.period === State.period && p.status === 'pending');
+  const pending = all.filter((p) => p.period === State.period && !p.closed_at);
   const byPeriod = {};
   for (const p of all) (byPeriod[p.period] = byPeriod[p.period] || []).push(p);
   const periodsSorted = Object.keys(byPeriod).sort().reverse();
@@ -2395,7 +2415,7 @@ async function renderPayments(root) {
   root.innerHTML = `
     <div class="kpi-strip">
       <div class="kpi-hero">
-        <div class="kh-label">Wpłynęło w tym miesiącu <span class="live-dot"></span></div>
+        <div class="kh-label">Wpłaty na należności miesiąca <span class="live-dot"></span></div>
         <div class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></div>
         <div class="kh-delta">${deltaPill(r.delta_vs_prev)}</div>
       </div>
@@ -2431,10 +2451,10 @@ async function renderPayments(root) {
       <div class="alert-banner">
         <div class="ab-icon"><svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
         <div class="ab-text">
-          <div class="ab-title">${pending.length} płatności oczekuje potwierdzenia — ${escapeHtml(periodLabel(State.period))}</div>
-          <div class="ab-sub">Zaznacz checkboxy lub kliknij „Zatwierdź miesiąc".</div>
+          <div class="ab-title">${pending.length} pozycji w otwartym miesiącu — ${escapeHtml(periodLabel(State.period))}</div>
+          <div class="ab-sub">Zaznacz checkboxy lub kliknij „Zamknij miesiąc".</div>
         </div>
-        <button class="ab-action" data-approve-month="${State.period}">Oznacz jako opłacone →</button>
+        <button class="ab-action" data-approve-month="${State.period}">Zamknij miesiąc →</button>
       </div>`
         : ''
     }
@@ -2458,7 +2478,7 @@ async function renderPayments(root) {
                   const rows = byPeriod[period];
                   const sum = rows.reduce((a, r) => a + paymentExpectedTotal(r), 0);
                   const paidN = rows.filter((r) => r.status === 'paid').length;
-                  const remN = rows.length - paidN;
+                  const remN = rows.filter((p) => !p.closed_at).length;
                   const allPaid = paidN === rows.length;
                   return `<div class="gc">
               <div class="ch">
@@ -2466,7 +2486,7 @@ async function renderPayments(root) {
                   <div class="ch-sub">${paidN}/${rows.length} zatwierdzonych · suma ${fmtPLN(sum)} zł</div></div>
                 <div style="display:flex;gap:8px;align-items:center">
                   <span class="chip ${allPaid ? 'chip-e' : 'chip-a'}">${allPaid ? '✓ Zatwierdzony' : '⏳ Oczekuje'}</span>
-                  ${remN > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${period}" style="font-size:12px;padding:6px 12px">Zatwierdź miesiąc (${remN})</button>` : ''}
+                  ${remN > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${remN})</button>` : ''}
                 </div>
               </div>
               <div style="overflow-x:auto">${paymentsTable(rows, true)}</div>
@@ -2548,7 +2568,7 @@ window.editPayment = async function (id) {
   let initial = { period: State.period, status: 'pending', due_day: 31 };
   if (id) initial = await Api.get(`/payments/${id}`);
   formModal({
-    title: id ? 'Edytuj płatność' : 'Dodaj płatność',
+    title: id ? 'Edytuj płatność' : 'Dodaj należność',
     wide: true,
     fields: [
       { name: 'period', label: 'Okres (YYYY-MM)', type: 'text', required: true },
@@ -2568,7 +2588,7 @@ window.editPayment = async function (id) {
         options: [{ value: '', label: '—' }, ...tenants.map((t) => ({ value: t.id, label: t.name }))],
       },
       { name: 'due_day', label: 'Termin (dzień)', type: 'number' },
-      { name: 'paid_date', label: 'Data wpłaty', type: 'date' },
+
       { name: 'rent_amount', label: 'Czynsz', type: 'number', step: '0.01' },
       { name: 'media_amount', label: 'Media', type: 'number', step: '0.01' },
       { name: 'other_amount', label: 'Inne', type: 'number', step: '0.01' },
@@ -2585,18 +2605,6 @@ window.editPayment = async function (id) {
         type: 'number',
         step: '0.01',
         hint: 'Osobna ewidencja kar. Nie zwiększa przychodu z czynszu w tym miesiącu.',
-      },
-      { name: 'total_paid', label: 'Wpłacono bez kar', type: 'number', step: '0.01' },
-      {
-        name: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'paid', label: 'Opłacona' },
-          { value: 'pending', label: 'Oczekuje' },
-          { value: 'overdue', label: 'Zaległa' },
-          { value: 'partial', label: 'Częściowa' },
-        ],
       },
       { name: 'notes', label: 'Notatka', type: 'textarea', full: true },
     ],
@@ -4790,6 +4798,14 @@ async function renderReports(root) {
   );
 
   root.innerHTML = `
+    <div class="panel" style="padding:16px;margin-bottom:16px">
+      <h3>Wpływy według daty otrzymania · ${escapeHtml(r.period_label)}</h3><a class="tb-btn tb-ghost" href="/api/export/receipts.csv?period=${State.period}">Eksport wpływów CSV</a>
+      <p>Otrzymano: <strong>${fmtPLN(r.cash_flow.received)} zł</strong></p>
+      <p class="hint">Wpłaty bez znanej daty: ${r.cash_flow.unknown_date.count} · ${fmtPLN(r.cash_flow.unknown_date.amount)} zł. Nie są przypisane do miesiąca wpływu.</p>
+      <details><summary>Historia wpływów</summary>${r.cash_flow.entries.map((e) => '<p>' + escapeHtml(e.received_on + ' · ' + (e.tenant_name || '—') + ' · należność ' + e.period) + ' · ' + fmtPLN(e.amount) + ' zł</p>').join('')}</details>
+      <h3>Rozliczenie należności za ${escapeHtml(r.period_label)}</h3>
+      <p class="hint">Poniższe zestawienie przypisuje wpłaty do okresu należności, niezależnie od daty wpływu.</p>
+    </div>
     <div class="prop-selector">
       <div class="prop-card${selProp === 'all' ? ' sel' : ''}" data-rp="all">
         <div style="display:flex;justify-content:space-between"><div style="width:36px;height:36px;border-radius:10px;background:var(--violet-l);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--violet);fill:none;stroke-width:1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>${chip('chip-v', 'wszystkie')}</div>
@@ -4882,12 +4898,7 @@ async function renderReports(root) {
           <tbody>${r.per_unit
             .map((u, i) => {
               const st = STATUS_CHIP[u.status] || { cls: 'chip-n', label: '—' };
-              const rev =
-                (u.status === 'paid'
-                  ? (u.rent_amount || 0) + (u.media_amount || 0) + (u.other_amount || 0)
-                  : u.status === 'partial'
-                    ? u.total_paid
-                    : 0) || 0;
+              const rev = Number(u.total_paid || 0);
               const margin = rev ? (rev - (u.expenses || 0)) / rev : 0;
               const mc = margin >= 0.7 ? 'emerald' : margin >= 0.5 ? 'cyan' : margin >= 0 ? 'amber' : 'rose';
               return `<tr>

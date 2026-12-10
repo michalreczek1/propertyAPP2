@@ -3,6 +3,7 @@
 const { periodLabel, previousPeriod, parsePeriod } = require('../utils/period');
 const { computeTaxAmounts } = require('../utils/tax');
 const { getOwnerCosts, ownerCostsForProperty, appendOwnerCostCategories } = require('../utils/owner-costs');
+const { statusExpr, decoratePayment } = require('../utils/payment-balance');
 const { canSeeAll, ownerId, propertyScope } = require('../utils/scope');
 
 function getNum(db, key, fallback = 0, req = null) {
@@ -23,26 +24,12 @@ function round2(value) {
 }
 
 function paidExpr(alias = 'pm') {
-  return `CASE
-    WHEN ${alias}.status='paid' THEN
-      CASE WHEN COALESCE(${alias}.total_paid, 0) > 0
-        THEN COALESCE(${alias}.total_paid, 0)
-        ELSE (${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount)
-      END
-    WHEN ${alias}.status='partial' THEN COALESCE(${alias}.total_paid, 0)
-    ELSE 0
-  END`;
+  return `COALESCE(${alias}.total_paid, 0)`;
 }
-
 function paidPartExpr(part, alias = 'pm') {
-  return `CASE
-    WHEN ${alias}.status='paid' THEN ${alias}.${part}
-    WHEN ${alias}.status='partial' THEN
-      CASE WHEN (${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount) > 0
-        THEN MIN(${alias}.total_paid, ${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount) * ${alias}.${part} * 1.0 / (${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount)
-        ELSE 0 END
-    ELSE 0
-  END`;
+  return `CASE WHEN (${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount) > 0
+    THEN MIN(COALESCE(${alias}.total_paid, 0), ${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount) * ${alias}.${part} * 1.0 / (${alias}.rent_amount + ${alias}.media_amount + ${alias}.other_amount)
+    ELSE 0 END`;
 }
 
 function allocateRounded(total, rows, weightKey) {
@@ -116,9 +103,9 @@ function baseForPeriod(db, period, req = null) {
       COALESCE(SUM(${paidPartExpr('media_amount', 'pm')}), 0) AS media_paid,
       COALESCE(SUM(${paidPartExpr('other_amount', 'pm')}), 0) AS other_paid,
       COUNT(*) AS count,
-      COALESCE(SUM(CASE WHEN pm.status='paid' THEN 1 ELSE 0 END), 0) AS paid_count,
-      COALESCE(SUM(CASE WHEN pm.status='overdue' THEN 1 ELSE 0 END), 0) AS overdue_count,
-      COALESCE(SUM(CASE WHEN pm.status='pending' THEN 1 ELSE 0 END), 0) AS pending_count
+      COALESCE(SUM(CASE WHEN ${statusExpr('pm')}='paid' THEN 1 ELSE 0 END), 0) AS paid_count,
+      COALESCE(SUM(CASE WHEN ${statusExpr('pm')}='overdue' THEN 1 ELSE 0 END), 0) AS overdue_count,
+      COALESCE(SUM(CASE WHEN ${statusExpr('pm')}='pending' THEN 1 ELSE 0 END), 0) AS pending_count
     FROM payments pm
     LEFT JOIN units u ON u.id = pm.unit_id
     LEFT JOIN properties pr ON pr.id = u.property_id
@@ -236,8 +223,8 @@ function perUnitForPeriod(db, period, ownerCosts, req = null) {
       `
     SELECT u.id AS unit_id, u.name AS unit_name, u.code AS unit_code,
            u.property_id, p.name AS property_name, p.district,
-           t.name AS tenant_name, t.avatar_color,
-           pm.rent_amount, pm.media_amount, pm.other_amount, pm.late_fee_amount, pm.late_fee_paid, pm.total_paid, pm.status,
+           COALESCE(pm.tenant_name_snapshot, t.name) AS tenant_name, t.avatar_color, pm.contract_id, pm.id AS payment_id,
+           pm.rent_amount, pm.media_amount, pm.other_amount, pm.late_fee_amount, pm.late_fee_paid, pm.total_paid, pm.status, pm.due_date,
            pm.rent_amount + pm.media_amount + pm.other_amount AS gross,
            COALESCE((
              SELECT SUM(e.amount)
@@ -279,17 +266,21 @@ function perUnitForPeriod(db, period, ownerCosts, req = null) {
     );
     const shares = allocateMoneyEvenly(
       (first.property_expenses || 0) + ownerForProperty,
-      propertyRows.length,
+      new Set(propertyRows.map((row) => row.unit_id)).size,
     );
-    propertyRows.forEach((row, index) => allocatedByUnit.set(row.unit_id, shares[index] || 0));
+    const unitIds = [...new Set(propertyRows.map((row) => row.unit_id))];
+    unitIds.forEach((id, index) => allocatedByUnit.set(id, shares[index] || 0));
   }
 
   return rows.map((row) => {
-    const allocated = allocatedByUnit.get(row.unit_id) || 0;
+    const count = rows.filter((item) => item.unit_id === row.unit_id).length;
+    const index = rows.filter((item) => item.unit_id === row.unit_id).indexOf(row);
+    const allocated = allocateMoneyEvenly(allocatedByUnit.get(row.unit_id) || 0, count)[index];
+    const direct = allocateMoneyEvenly(row.direct_expenses || 0, count)[index];
     return {
-      ...row,
+      ...decoratePayment(row),
       allocated_expenses: allocated,
-      expenses: round2((row.direct_expenses || 0) + allocated),
+      expenses: round2(direct + allocated),
     };
   });
 }
@@ -327,6 +318,8 @@ function monthlyFinanceSummary(db, period, req = null, options = {}) {
   return {
     period,
     period_label: periodLabel(period),
+    basis: 'charge_period',
+    cash_flow: cashFlowForPeriod(db, period, req),
     revenue: {
       gross: round2(current.paid || 0),
       expected: round2(current.gross_expected || 0),
@@ -378,7 +371,35 @@ function monthlyFinanceSummary(db, period, req = null, options = {}) {
   };
 }
 
+function cashFlowForPeriod(db, period, req = null) {
+  const scope = scopePaymentClause(req);
+  const entries = db
+    .prepare(
+      `SELECT e.*, pm.period, pm.contract_id,
+    COALESCE(pm.tenant_name_snapshot, t.name) AS tenant_name, u.name AS unit_name
+    FROM payment_entries e JOIN payments pm ON pm.id = e.payment_id
+    LEFT JOIN tenants t ON t.id = pm.tenant_id LEFT JOIN units u ON u.id = pm.unit_id
+    WHERE SUBSTR(e.received_on, 1, 7) = ? ${scope.sql} ORDER BY e.received_on, e.id`,
+    )
+    .all(period, ...scope.params);
+  const unknown = db
+    .prepare(
+      `SELECT COUNT(*) AS count, COALESCE(SUM(e.amount),0) AS amount
+    FROM payment_entries e JOIN payments pm ON pm.id = e.payment_id
+    WHERE e.received_on IS NULL ${scope.sql}`,
+    )
+    .get(...scope.params);
+  return {
+    basis: 'received_date',
+    period,
+    received: round2(entries.reduce((sum, e) => sum + e.amount, 0)),
+    entries,
+    unknown_date: unknown,
+  };
+}
+
 module.exports = {
+  cashFlowForPeriod,
   monthlyFinanceSummary,
   paidExpr,
   paidPartExpr,
