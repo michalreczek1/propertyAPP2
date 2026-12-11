@@ -194,6 +194,23 @@ const upsertSummary = db.prepare(`
     podatek_suma        = excluded.podatek_suma
 `);
 
+function importPayment(row) {
+  const existing = db
+    .prepare('SELECT * FROM payments WHERE period=? AND unit_id=? AND tenant_id=?')
+    .all(row.period, row.unit_id, row.tenant_id);
+  if (existing.some((payment) => payment.contract_id !== null)) {
+    const same =
+      existing.length === 1 &&
+      ['rent_amount', 'media_amount', 'other_amount', 'total_paid'].every(
+        (key) => Math.abs(Number(existing[0][key] || 0) - Number(row[key] || 0)) < 0.005,
+      );
+    if (!same) throw Object.assign(new Error('contract_linked_charge_requires_review'), { status: 409 });
+    // Keep the existing contract, snapshot, cash dates and ledger; never create a second charge.
+    return;
+  }
+  upsertPayment.run(row);
+}
+
 function importMonthSection(matrix, headerRowIdx, period, log) {
   // headerRowIdx - wiersz z nazwą miesiąca (np. "kwiecień 2025")
   // UWAGA: w tym pliku nagłówek tabeli ('dane os.') jest CZĘSTO w tym samym
@@ -261,7 +278,7 @@ function importMonthSection(matrix, headerRowIdx, period, log) {
       continue;
     }
 
-    upsertPayment.run({
+    importPayment({
       period,
       tenant_id: tenantId,
       unit_id: unit.id,
@@ -331,7 +348,7 @@ function importMonthSection(matrix, headerRowIdx, period, log) {
     const unitMarek = unitForMarek();
     if (unitMarek && summary.marek_total != null && summary.marek_total > 0) {
       const tMarek = ensureTenant('Marek', pickColor(0));
-      upsertPayment.run({
+      importPayment({
         period,
         tenant_id: tMarek,
         unit_id: unitMarek.id,

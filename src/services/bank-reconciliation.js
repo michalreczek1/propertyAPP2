@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const db = require('../db');
 const { ownerId } = require('../utils/scope');
+const { postPaymentAmount } = require('./payment-posting');
 
 const HEADER_ALIASES = {
   booked_date: ['data', 'data operacji', 'data ksiegowania', 'booked date', 'date'],
@@ -379,10 +380,7 @@ function confirmMatch(req, transactionId, paymentId, appliedAmount) {
   if (!Number.isFinite(amount) || amount <= 0 || amount > Number(transaction.amount) + 0.01) {
     throw Object.assign(new Error('invalid_match_amount'), { status: 400 });
   }
-  const expected = Number(payment.expected_total || 0);
   const previousTotal = Number(payment.total_paid || 0);
-  const nextTotal = Math.round((previousTotal + amount) * 100) / 100;
-  const nextStatus = nextTotal >= expected - 0.01 ? 'paid' : 'partial';
   return db.transaction(() => {
     const match = db
       .prepare(
@@ -405,12 +403,7 @@ function confirmMatch(req, transactionId, paymentId, appliedAmount) {
         transaction.match_reason,
         uid,
       );
-    db.prepare('UPDATE payments SET total_paid = ?, status = ?, paid_date = ? WHERE id = ?').run(
-      nextTotal,
-      nextStatus,
-      transaction.booked_date,
-      payment.id,
-    );
+    postPaymentAmount(db, payment, amount, transaction.booked_date);
     db.prepare(
       `UPDATE bank_transactions
        SET status = 'matched', suggested_payment_id = ?, matched_at = CURRENT_TIMESTAMP
@@ -438,7 +431,7 @@ function undoMatch(req, transactionId) {
   const uid = ownerId(req);
   const match = db
     .prepare(
-      `SELECT bm.* FROM bank_matches bm
+      `SELECT bm.*, bt.booked_date AS received_on FROM bank_matches bm
        JOIN bank_transactions bt ON bt.id = bm.transaction_id
        WHERE bm.transaction_id = ? AND bt.owner_user_id IS ?`,
     )
@@ -452,12 +445,7 @@ function undoMatch(req, transactionId) {
     const payment = scopedPayment(match.payment_id, uid);
     const total = Math.round((Number(payment.total_paid) - match.applied_amount) * 100) / 100;
     if (total < 0) throw Object.assign(new Error('bank_reversal_exceeds_balance'), { status: 409 });
-    db.prepare('UPDATE payments SET total_paid = ?, status = ?, paid_date = ? WHERE id = ?').run(
-      total,
-      total >= payment.expected_total ? 'paid' : total > 0 ? 'partial' : 'pending',
-      new Date().toISOString().slice(0, 10),
-      match.payment_id,
-    );
+    postPaymentAmount(db, payment, -match.applied_amount, match.received_on);
     db.prepare('DELETE FROM bank_matches WHERE id = ?').run(match.id);
     db.prepare("UPDATE bank_transactions SET status = 'suggested', matched_at = NULL WHERE id = ?").run(
       transactionId,

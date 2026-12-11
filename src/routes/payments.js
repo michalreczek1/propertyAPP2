@@ -9,6 +9,7 @@ const { assertUnitOpen } = require('../utils/rental-lifecycle');
 const { monthlyFinanceSummary } = require('../services/finance-summary');
 const { getVersion, saveVersion } = require('../services/report-versions');
 const { generateMonthlyCharges } = require('../services/monthly-charges');
+const { postPaymentAmount } = require('../services/payment-posting');
 
 const { statusExpr, decoratePayment } = require('../utils/payment-balance');
 
@@ -55,8 +56,7 @@ function lateFeePaid(row, amount) {
 
 function normalizeLateFee(row, previous = null, explicitAmount = false) {
   const manual = explicitAmount ? 1 : num(row.late_fee_manual ?? previous?.late_fee_manual);
-  const status = row.status || previous?.status || 'pending';
-  const shouldCharge = ['paid', 'partial'].includes(status) && isLatePayment(row);
+  const shouldCharge = num(row.total_paid) > 0 && isLatePayment(row);
   const amount = manual
     ? num(row.late_fee_amount ?? previous?.late_fee_amount)
     : shouldCharge
@@ -347,19 +347,9 @@ router.post('/:id/receipts', validate(ReceiptSchema), (req, res) => {
   }
   db.transaction(() => {
     const cur = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
-    const next = {
-      ...cur,
-      total_paid: Math.round((cur.total_paid + b.amount) * 100) / 100,
-      paid_date: b.received_on,
-      status: 'partial',
-    };
+    const next = postPaymentAmount(db, cur, b.amount, b.received_on);
     Object.assign(next, normalizeLateFee(next, cur));
-    db.prepare('UPDATE payments SET total_paid = ?, paid_date = ?, late_fee_amount = ? WHERE id = ?').run(
-      next.total_paid,
-      b.received_on,
-      next.late_fee_amount,
-      cur.id,
-    );
+    db.prepare('UPDATE payments SET late_fee_amount = ? WHERE id = ?').run(next.late_fee_amount, cur.id);
     db.prepare(
       'INSERT INTO payment_receipt_requests(request_key, payment_id, amount, received_on) VALUES (?, ?, ?, ?)',
     ).run(b.request_key, cur.id, b.amount, b.received_on);

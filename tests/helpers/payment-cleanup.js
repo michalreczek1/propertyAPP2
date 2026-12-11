@@ -18,7 +18,7 @@ function purgeTestPayment(id) {
       db.prepare('DELETE FROM payment_entries WHERE payment_id = ?').run(id);
       db.prepare('DELETE FROM payments WHERE id = ?').run(id);
       db.prepare('DELETE FROM payment_history_erasure_scope WHERE payment_id = ?').run(id);
-    })();
+    }).immediate();
   } finally {
     db.close();
   }
