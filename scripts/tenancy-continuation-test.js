@@ -68,12 +68,23 @@ async function main() {
     assert.equal(financialFingerprint(db), history, 'Preview must not change history');
     await db.backup(backupFile);
     baseline = new Database(backupFile, { readonly: true });
-    db.exec("UPDATE tenants SET current_unit_id=NULL WHERE id=1;UPDATE units SET status='vacant' WHERE id=1");
-    assert.equal(planRecovery(db, baseline).candidates.length, 1);
-    assert.throws(() => recoverAssignments(db, baseline, 2), /count changed/);
+    db.exec(
+      "UPDATE tenants SET current_unit_id=NULL WHERE id IN (1,3);UPDATE units SET status='vacant' WHERE id=1",
+    );
+    assert.equal(planRecovery(db, baseline).candidates.length, 2);
+    assert.throws(() => recoverAssignments(db, baseline, 3), /count changed/);
     assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id=1').get().current_unit_id, null);
-    assert.deepEqual(recoverAssignments(db, baseline, 1), { restored: 1, financialHistoryUnchanged: true });
+    assert.deepEqual(recoverAssignments(db, baseline, 2), { restored: 2, financialHistoryUnchanged: true });
     assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id=1').get().current_unit_id, 1);
+    assert.deepEqual(db.prepare('SELECT current_unit_id,status FROM tenants WHERE id=3').get(), {
+      current_unit_id: 3,
+      status: 'inactive',
+    });
+    assert.equal(
+      db.prepare('SELECT status FROM units WHERE id=3').get().status,
+      'vacant',
+      'Restoring inactive history must not occupy a unit',
+    );
     assert.equal(financialFingerprint(db), history);
     assert.equal(recoverAssignments(db, baseline, 0).restored, 0, 'Recovery is idempotent');
     db.exec(

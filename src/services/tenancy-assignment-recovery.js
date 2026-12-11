@@ -32,9 +32,7 @@ function planRecovery(db, baseline) {
   const candidates = [],
     conflicts = [];
   const auditCursor = baseline.prepare('SELECT COALESCE(MAX(id),0) id FROM audit_log').get().id;
-  for (const previous of baseline
-    .prepare("SELECT * FROM tenants WHERE status='active' AND current_unit_id IS NOT NULL")
-    .all()) {
+  for (const previous of baseline.prepare('SELECT * FROM tenants WHERE current_unit_id IS NOT NULL').all()) {
     const current = db.prepare('SELECT * FROM tenants WHERE id=?').get(previous.id);
     if (current?.current_unit_id === previous.current_unit_id) continue;
     const unit = db
@@ -59,31 +57,33 @@ function planRecovery(db, baseline) {
       .get(previous.current_unit_id, previous.id);
     if (
       !current ||
-      current.status !== 'active' ||
+      current.status !== previous.status ||
       current.current_unit_id !== null ||
       current.owner_user_id !== previous.owner_user_id ||
       !unit ||
-      unit.archived_at ||
-      unit.property_archived_at ||
-      contracts.length !== 1 ||
-      occupied ||
+      (previous.status === 'active' &&
+        (unit.archived_at || unit.property_archived_at || contracts.length !== 1 || occupied)) ||
       manuallyChanged
     ) {
       conflicts.push({ tenant_id: previous.id, reason: 'requires_manual_review' });
       continue;
     }
-    const beforeContract = baseline.prepare('SELECT * FROM contracts WHERE id=?').get(contracts[0].id);
+    const beforeContract =
+      contracts.length === 1
+        ? baseline.prepare('SELECT * FROM contracts WHERE id=?').get(contracts[0].id)
+        : null;
     if (
-      !beforeContract ||
-      beforeContract.status !== 'active' ||
-      beforeContract.tenant_id !== previous.id ||
-      beforeContract.unit_id !== previous.current_unit_id ||
-      beforeContract.end_date !== contracts[0].end_date
+      previous.status === 'active' &&
+      (!beforeContract ||
+        beforeContract.status !== 'active' ||
+        beforeContract.tenant_id !== previous.id ||
+        beforeContract.unit_id !== previous.current_unit_id ||
+        beforeContract.end_date !== contracts[0].end_date)
     ) {
       conflicts.push({ tenant_id: previous.id, reason: 'contract_changed' });
       continue;
     }
-    candidates.push({ tenant_id: previous.id, unit_id: previous.current_unit_id });
+    candidates.push({ tenant_id: previous.id, unit_id: previous.current_unit_id, status: previous.status });
   }
   return { candidates, conflicts };
 }
@@ -96,12 +96,11 @@ function recoverAssignments(db, baseline, expectedCount) {
       const before = financialFingerprint(db);
       for (const item of plan.candidates) {
         const result = db
-          .prepare(
-            "UPDATE tenants SET current_unit_id=? WHERE id=? AND status='active' AND current_unit_id IS NULL",
-          )
-          .run(item.unit_id, item.tenant_id);
+          .prepare('UPDATE tenants SET current_unit_id=? WHERE id=? AND status=? AND current_unit_id IS NULL')
+          .run(item.unit_id, item.tenant_id, item.status);
         assert.equal(result.changes, 1);
-        db.prepare("UPDATE units SET status='rented' WHERE id=?").run(item.unit_id);
+        if (item.status === 'active')
+          db.prepare("UPDATE units SET status='rented' WHERE id=?").run(item.unit_id);
         db.prepare(
           `INSERT INTO audit_log(action,resource,target_id,status_code,request_path)
         VALUES('repair','tenants',?,200,'/maintenance/restore-expired-tenancy-assignment')`,

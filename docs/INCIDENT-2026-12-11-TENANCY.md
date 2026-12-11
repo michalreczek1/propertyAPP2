@@ -25,7 +25,7 @@ Naprawa obejmuje obłożenie, naliczanie po nominalnej dacie końca, etykiety um
 
 `scripts/recover-tenancy-assignments.js` domyślnie wykonuje tylko podgląd na serwerze. Wymaga jawnych ścieżek do bieżącej bazy i kopii. Zapis wymaga `--apply --expected-count N` i poprzedza go spójna kopia.
 
-Naprawa przywraca wyłącznie utracone, jednoznaczne przypisania aktywnych najemców do tych samych lokali. Sprawdza konflikty, zmiany zarządzającego w audycie, powiązania i stan umowy. Zapis odbywa się w jednej transakcji z audytem i kontrolą niezmienności tabel umów, finansów, raportów i ustawień. Całej produkcyjnej bazy nie zastępuje się starszą kopią.
+Naprawa przywraca wyłącznie utracone, jednoznaczne przypisania najemców do tych samych lokali, bez zmiany ich statusu. Obejmuje 5 aktywnych najemców oraz 9 historycznych powiązań nieaktywnych najemców. Powiązania historyczne nie zwiększają obłożenia. Sprawdza konflikty, zmiany zarządzającego w audycie, powiązania i stan umowy. Zapis odbywa się w jednej transakcji z audytem i kontrolą niezmienności tabel umów, finansów, raportów i ustawień. Całej produkcyjnej bazy nie zastępuje się starszą kopią.
 
 ## Weryfikacja
 
@@ -35,3 +35,5 @@ Naprawa przywraca wyłącznie utracone, jednoznaczne przypisania aktywnych najem
 - Regresje obejmują częściową wpłatę, zamknięcie miesiąca bez dopisywania pieniędzy, ciągłość naliczania, jawne zakończenie i powtarzane odczyty.
 - Screeny danych syntetycznych: `test-results/tenancy-continuation-*`.
 - Po wdrożeniu wymagane sprawdzenie rzeczywistego API produkcji: przypisania zgodne z kopią, 7 zajętych lokali, 5 kontynuowanych bezterminowo umów, brak duplikatów bieżącego miesiąca i zgodność całej historii finansowej oraz raportów.
+
+Końcowa kontrola rzeczywistego API wykryła dodatkowo 9 utraconych powiązań dawnych najemców. Narzędzie odtwarzania rozszerzono i przetestowano również dla nieaktywnych osób: zachowuje ich status i nie oznacza lokalu jako zajętego. Weryfikacja obejmuje porównanie wszystkich historycznych powiązań z kopią, nie tylko bieżących siedmiu najemców.
