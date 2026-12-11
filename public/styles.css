@@ -2465,6 +2465,7 @@ select.slim {
   width: 540px;
   max-width: 100%;
   max-height: 92vh;
+  max-height: 92dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2482,12 +2483,14 @@ select.slim {
   flex-shrink: 0;
 }
 .modal-title {
+  overflow-wrap: anywhere;
   font-family: var(--display);
   font-size: 16px;
   font-weight: 700;
   color: var(--t1);
 }
 .modal-close {
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
   border: 1px solid var(--border);
@@ -2505,6 +2508,7 @@ select.slim {
   color: var(--t1);
 }
 .modal-body {
+  overscroll-behavior: contain;
   padding: 0;
   overflow-y: auto;
   flex: 1;
@@ -2773,6 +2777,155 @@ select.slim {
   color: var(--t1);
 }
 
+.confirm-copy {
+  padding: 22px 24px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--t2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.modal button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.modal[aria-busy] button {
+  opacity: 0.65;
+  cursor: progress;
+}
+.form-context,
+.form-feedback {
+  grid-column: 1/-1;
+  border-radius: 12px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.form-context {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 15px;
+}
+.form-context small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t2);
+}
+.form-context div:last-child {
+  flex-shrink: 0;
+  text-align: right;
+}
+.form-context div:last-child strong {
+  font-size: 18px;
+  color: var(--emerald);
+}
+.form-feedback,
+.field-error {
+  font-size: 13px;
+  color: #ffa6b9;
+  line-height: 1.45;
+}
+.form-feedback {
+  background: rgba(255, 86, 125, 0.09);
+}
+.field-error:empty {
+  display: none;
+}
+#m-form {
+  color-scheme: dark;
+}
+.modal-close {
+  color: var(--t2);
+}
+#m-form .form-row {
+  min-width: 0;
+}
+#m-form :is(input:not([type='checkbox']), textarea, select) {
+  min-width: 0;
+  width: 100%;
+}
+#m-form [aria-invalid='true'] {
+  border-color: var(--rose);
+}
+#m-form .hint {
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+#m-form .required-label::after {
+  content: ' *';
+  color: #ffa6b9;
+}
+#m-form .check-row {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  align-items: center;
+  min-height: 44px;
+}
+.check-row :is(label, .hint, .field-error) {
+  grid-column: 2;
+}
+.check-row label {
+  cursor: pointer;
+}
+.check-row input {
+  grid-column: 1;
+  grid-row: 1;
+}
+@media (max-width: 650px) {
+  .modal-overlay .modal {
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+  }
+  .modal-hd {
+    padding: 10px 16px;
+    gap: 8px;
+  }
+  .modal-close {
+    width: 44px;
+    height: 44px;
+  }
+  .modal-ft {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+  }
+  .modal-ft .tb-btn {
+    min-height: 44px;
+    white-space: normal;
+    height: auto;
+    justify-content: center;
+    flex: auto;
+  }
+  #m-form,
+  .confirm-copy {
+    padding: 16px;
+  }
+  #m-form :is(input:not([type='checkbox']), select, textarea) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .form-context {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .form-context div:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .t-responsive :is(.icon-btn, .pay-chk) {
+    min-width: 42px;
+    min-height: 42px;
+  }
+}
 /* ── ACCOUNT PANEL ── */
 .account-panel {
   padding: 16px;
@@ -2899,6 +3052,26 @@ select.slim {
   min-width: 240px;
   pointer-events: none;
   animation: tin 0.18s ease-out;
+}
+.toast-wrap {
+  max-width: min(400px, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .toast-wrap {
+    top: auto;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    right: 12px;
+  }
+  body:has(.modal) .toast-wrap {
+    top: 12px;
+    bottom: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }
 .toast.ok {
   border-left-color: var(--emerald);

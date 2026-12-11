@@ -168,7 +168,10 @@ for (const width of [1440, 390]) {
       await page.goto('/#nieruchomosci');
       const card = page.locator('.gc').filter({ hasText: first.name }).first();
       await card.getByTitle('Archiwizuj', { exact: true }).click();
-      await page.getByRole('button', { name: 'Tak, kontynuuj', exact: true }).click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Archiwizuj nieruchomość', exact: true })
+        .click();
       await expect(card).toContainText('Archiwum');
       await expect(card.getByRole('button', { name: 'Dodaj najemcę', exact: true })).toHaveCount(0);
       await expect(card).toContainText('2026-10');

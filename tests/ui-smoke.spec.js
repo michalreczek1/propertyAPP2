@@ -328,7 +328,10 @@ test('bank statement import proposes and confirms a safe payment match', async (
     await expect(row).toBeVisible();
     await expect(row).toContainText('100%');
     await row.getByRole('button', { name: 'Zatwierdź' }).click();
-    await page.getByRole('button', { name: 'Tak, kontynuuj' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Zatwierdź uzgodnienie', exact: true })
+      .click();
     await expect(page.getByText('Wpłata uzgodniona')).toBeVisible();
     const payment = await request.get(`/api/payments/${fixture.paymentId}`);
     const settled = await payment.json();
@@ -731,7 +734,10 @@ test('system management cost can be edited and excluded for one month', async ({
 
     await row.getByTitle('Usuń koszt z tego miesiąca').click();
     await expect(page.getByText('Usuń koszt z tego miesiąca')).toBeVisible();
-    await page.getByRole('button', { name: 'Tak, kontynuuj' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Usuń tylko w tym miesiącu', exact: true })
+      .click();
     await expect(checkbox).not.toBeChecked();
     await expect(row).toHaveClass(/system-cost-inactive/);
   } finally {
@@ -1456,8 +1462,8 @@ test('property deletion is safe for a name containing quotes and HTML', async ({
     expect(await page.evaluate(() => window.__xssTriggered)).toBe(false);
 
     await card.locator('button.icon-btn.danger').click();
-    await expect(page.getByText('Usuń nieruchomość')).toBeVisible();
-    await page.getByRole('button', { name: 'Tak, kontynuuj' }).click();
+    await expect(page.getByRole('dialog', { name: 'Usuń nieruchomość' })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Usuń nieruchomość', exact: true }).click();
     await expect.poll(async () => (await request.get(`/api/properties/${property.id}`)).status()).toBe(404);
   } finally {
     await request.delete(`/api/properties/${property.id}`).catch(() => {});
@@ -1677,3 +1683,72 @@ test('property selector filters the unit table and footer without replacing port
     await cleanupPaymentFixture(request, f);
   }
 });
+
+for (const width of [390, 1280]) {
+  test(
+    'receipt form validates and prevents duplicate submission at ' + width + 'px',
+    async ({ page, request }, testInfo) => {
+      const f = await createPaymentFixture(request, '__receipt', { totalPaid: 500 });
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      try {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('/#dashboard');
+        const trigger = page.locator('button.pay-chk[data-pay-id="' + f.paymentId + '"]');
+        await trigger.focus();
+        await trigger.click();
+        const dialog = page.getByRole('dialog', { name: 'Zaksięguj wpłatę' });
+        await expect(dialog).toContainText(f.name);
+        await expect(dialog).toContainText(/1\s?055,00 zł/);
+        await expect(dialog.getByLabel('Historia wpłat')).not.toBeEditable();
+        await dialog.getByRole('button', { name: 'Zamknij okno' }).focus();
+        await page.keyboard.press('Shift+Tab');
+        const submit = dialog.getByRole('button', { name: 'Zaksięguj wpłatę' });
+        await expect(submit).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(trigger).toBeFocused();
+        await trigger.click();
+        let calls = 0;
+        await page.route('**/api/payments/' + f.paymentId + '/receipts', async (route) => {
+          calls++;
+          if (calls === 1)
+            return route.fulfill({
+              status: 400,
+              json: { error: 'validation_error', issues: [{ path: ['amount'] }] },
+            });
+          await gate;
+          await route.continue();
+        });
+        const amount = dialog.getByLabel(/Kwota wpłaty/);
+        await amount.fill('0');
+        await submit.click();
+        await expect(amount).toHaveAttribute('aria-invalid', 'true');
+        await expect(amount).toBeFocused();
+        expect(calls).toBe(0);
+        expect(
+          await dialog.locator('.modal-body').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        ).toBeTruthy();
+        await page.screenshot({ path: testInfo.outputPath('receipt-form-' + width + '.png') });
+        await amount.fill('22');
+        await amount.press('Enter');
+        await expect(dialog.getByRole('alert')).toContainText('Sprawdź');
+        await expect(amount).toHaveValue('22');
+        await amount.fill('22.50');
+        await submit.click();
+        await expect(dialog.locator('#m-submit')).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await dialog.locator('form').evaluate((el) => el.requestSubmit());
+        await expect(dialog).toBeVisible();
+        release();
+        await expect(dialog).toHaveCount(0);
+        expect(calls).toBe(2);
+        expect((await (await request.get('/api/payments/' + f.paymentId)).json()).total_paid).toBe(522.5);
+      } finally {
+        release();
+        await cleanupPaymentFixture(request, f);
+      }
+    },
+  );
+}

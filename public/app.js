@@ -448,7 +448,12 @@ function toast(msg, kind = 'ok', ms = 2800) {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = msg;
+  el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  for (const old of root.querySelectorAll('.toast')) {
+    if (old.textContent === String(msg) || (kind === 'ok' && old.classList.contains('ok'))) old.remove();
+  }
   root.appendChild(el);
+  if (kind === 'err') ms = Math.max(ms, 5500);
   setTimeout(() => {
     el.style.opacity = '0';
     setTimeout(() => el.remove(), 180);
@@ -458,12 +463,13 @@ function toast(msg, kind = 'ok', ms = 2800) {
 // ─── MODAL / FORM ───────────────────────────────────────────────────
 function modal({ title, body, footer, wide, onClose }) {
   const root = document.getElementById('modal-root');
+  const opener = document.activeElement;
   root.innerHTML = `
     <div class="modal-overlay">
-      <div class="modal${wide ? ' wide' : ''}">
+      <div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="modal-heading" tabindex="-1">
         <div class="modal-hd">
-          <div class="modal-title">${escapeHtml(title || '')}</div>
-          <button class="modal-close" id="m-close">×</button>
+          <div id="modal-heading" class="modal-title">${escapeHtml(title || '')}</div>
+          <button class="modal-close" id="m-close" aria-label="Zamknij okno">×</button>
         </div>
         <div class="modal-body">${body || ''}</div>
         ${footer ? `<div class="modal-ft">${footer}</div>` : ''}
@@ -471,32 +477,56 @@ function modal({ title, body, footer, wide, onClose }) {
     </div>`;
   hydrateInlineStyles(root);
   bindLegacyClickActions(root);
+  const panel = root.querySelector('.modal');
   const close = () => {
-    root.innerHTML = '';
-    if (onClose) onClose();
+    if (!panel.isConnected) return;
+    root.replaceChildren();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    onClose?.();
   };
-  root.querySelector('#m-close').onclick = close;
-  root.querySelector('.modal-overlay').addEventListener('click', (e) => {
-    if (e.target.classList.contains('modal-overlay')) close();
+  const dismiss = () => {
+    if (!panel.hasAttribute('aria-busy')) close();
+  };
+  panel.querySelector('#m-close').onclick = dismiss;
+  panel.parentElement.addEventListener('click', (e) => {
+    if (e.target === panel.parentElement) dismiss();
   });
-  return { close, root: root.querySelector('.modal') };
+  panel.onkeydown = (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const items = [...panel.querySelectorAll('button,input,textarea,select,a[href],[tabindex]')].filter(
+      (el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length,
+    );
+    const first = items[0],
+      last = items.at(-1);
+    if (!first) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    if (document.activeElement === panel || document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  };
+  panel.focus({ preventScroll: true });
+  return { close, root: panel };
 }
 
-function confirmDialog({
-  title = 'Potwierdź',
-  message,
-  danger,
-  confirmLabel = 'Tak, kontynuuj',
-  onYes,
-  onNo,
-}) {
+function confirmDialog({ title = 'Potwierdź', message, danger, confirmLabel = title, onYes, onNo }) {
   const m = modal({
     title,
-    body: `<div style="padding:22px 26px;font-size:13.5px;color:var(--t2);line-height:1.55">${escapeHtml(message || '')}</div>`,
+    body: `<div class="confirm-copy">${escapeHtml(message || '')}</div>`,
     footer: `
       <button class="tb-btn tb-ghost" id="cf-no">Anuluj</button>
       <button class="tb-btn ${danger ? 'tb-danger' : 'tb-primary'}" id="cf-yes">${escapeHtml(confirmLabel)}</button>`,
   });
+  m.root.querySelector('#cf-no').focus({ preventScroll: true });
   m.root.querySelector('#cf-no').onclick = () => {
     m.close();
     if (onNo) onNo();
@@ -511,34 +541,152 @@ function confirmDialog({
   };
 }
 
-function formModal({ title, fields, initial = {}, onSubmit, wide, submitLabel = 'Zapisz' }) {
-  const fd = initial || {};
-  const html = `<form id="m-form" class="form-grid">${fields.map((f) => fieldHtml(f, fd)).join('')}</form>`;
+function formError(error) {
+  const messages = {
+    invalid_period: 'Podaj rok i miesiąc w formacie RRRR-MM.',
+    invalid_contract_date: 'Sprawdź daty umowy.',
+    contract_end_before_start: 'Data końcowa nie może być wcześniejsza niż początek umowy.',
+    active_contract_exists_for_unit: 'Lokal ma już aktywną umowę w tym okresie.',
+    active_contract_exists_for_tenant: 'Najemca ma już aktywną umowę w tym okresie.',
+    active_tenant_exists_for_unit: 'Do lokalu jest już przypisany inny najemca.',
+    correction_reason_required: 'Podaj uzasadnienie o długości od 3 do 1000 znaków.',
+    validation_error: 'Sprawdź zaznaczone pola i spróbuj ponownie.',
+    request_key_conflict: 'Sprawdź historię wpłat przed ponownym księgowaniem.',
+    db_error: 'Nie udało się zapisać danych. Sprawdź, czy taki wpis już istnieje.',
+  };
+  if (error instanceof TypeError)
+    return 'Nie udało się potwierdzić zapisu. Sprawdź połączenie i stan danych.';
+  if (Object.hasOwn(messages, error.message)) return messages[error.message];
+  return error.status
+    ? 'Nie udało się zapisać danych. ' +
+        (error.message.includes(' ') && !error.message.startsWith('HTTP ')
+          ? error.message
+          : 'Sprawdź dane i spróbuj ponownie.')
+    : error.message || 'Błąd zapisu';
+}
+
+function formModal({ title, fields, initial = {}, onSubmit, wide, submitLabel = 'Zapisz', context }) {
+  const html = `<form id="m-form" class="form-grid" novalidate>
+    ${context ? `<div class="form-context"><div><strong>${escapeHtml(context.title)}</strong><small>${escapeHtml(context.detail)}</small></div><div><small>${escapeHtml(context.label)}</small><strong>${escapeHtml(context.value)}</strong></div></div>` : ''}
+    ${fields.map((f) => fieldHtml(f, initial || {})).join('')}
+    <div class="form-feedback" role="alert" tabindex="-1" hidden></div></form>`;
   const m = modal({
     title,
     body: html,
     wide,
     footer: `
       <button class="tb-btn tb-ghost" id="m-cancel">Anuluj</button>
-      <button class="tb-btn tb-primary" id="m-submit">${escapeHtml(submitLabel)}</button>`,
+      <button class="tb-btn tb-primary" type="submit" form="m-form" id="m-submit">${escapeHtml(submitLabel)}</button>`,
   });
   m.root.querySelector('#m-cancel').onclick = m.close;
-  m.root.querySelector('#m-submit').onclick = async () => {
-    const form = m.root.querySelector('#m-form');
+  const form = m.root.querySelector('#m-form');
+  const feedback = form.querySelector('.form-feedback');
+  const submit = m.root.querySelector('#m-submit');
+  const controls = [...m.root.querySelectorAll('#m-close,#m-cancel,#m-submit')];
+  const inputs = fields.map((field, i) => {
+    const el = form.elements.namedItem(field.name);
+    el.id = 'edit-field-' + i;
+    const row = el.closest('.form-row'),
+      label = row.querySelector('label'),
+      hint = row.querySelector('.hint');
+    label.htmlFor = el.id;
+    el.required = !!field.required;
+    if (field.required) label.classList.add('required-label');
+    if (field.readonly) el.readOnly = true;
+    if (field.type === 'number') {
+      el.inputMode = field.step ? 'decimal' : 'numeric';
+      if (field.min != null) el.min = field.min;
+      if (field.max != null) el.max = field.max;
+      if (['pay_by_day', 'due_day'].includes(field.name)) {
+        el.min = 1;
+        el.max = 31;
+      }
+    }
+    if (field.type === 'checkbox') row.classList.add('check-row');
+    if (hint) {
+      hint.id = el.id + '-hint';
+      el.setAttribute('aria-describedby', hint.id);
+    }
+    const error = document.createElement('span');
+    error.id = el.id + '-error';
+    error.className = 'field-error';
+    row.appendChild(error);
+    el.addEventListener('input', () => {
+      error.textContent = '';
+      el.removeAttribute('aria-invalid');
+      el.removeAttribute('aria-errormessage');
+      feedback.hidden = true;
+    });
+    return el;
+  });
+  function invalid(el, message) {
+    el.setAttribute('aria-invalid', 'true');
+    el.setAttribute('aria-errormessage', el.id + '-error');
+    form.querySelector('#' + el.id + '-error').textContent = message;
+  }
+  if (!matchMedia('(pointer: coarse)').matches)
+    inputs.find((el) => !el.readOnly)?.focus({ preventScroll: true });
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    feedback.hidden = true;
+    for (const el of inputs) {
+      const state = el.validity;
+      el.removeAttribute('aria-invalid');
+      el.removeAttribute('aria-errormessage');
+      form.querySelector('#' + el.id + '-error').textContent = '';
+      if (state.badInput) invalid(el, 'Wpisz poprawną wartość.');
+      else if (state.valueMissing || (el.required && !el.value.trim())) invalid(el, 'Uzupełnij to pole.');
+      else if (state.rangeUnderflow) invalid(el, 'Wartość minimalna to ' + el.min.replace('.', ',') + '.');
+      else if (state.rangeOverflow) invalid(el, 'Wartość maksymalna to ' + el.max + '.');
+      else if (state.stepMismatch)
+        invalid(
+          el,
+          el.step === '0.01' ? 'Wpisz maksymalnie dwie cyfry po przecinku.' : 'Wpisz liczbę całkowitą.',
+        );
+      else if (state.typeMismatch && el.type === 'email') invalid(el, 'Wpisz poprawny adres e-mail.');
+      else if (!state.valid) invalid(el, 'Sprawdź format wartości.');
+      else if (
+        ['period', 'valid_from_period'].includes(el.name) &&
+        el.value &&
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(el.value)
+      )
+        invalid(el, 'Wpisz miesiąc w formacie RRRR-MM.');
+    }
+    const firstInvalid = form.querySelector('[aria-invalid="true"]');
+    if (firstInvalid) {
+      firstInvalid.focus();
+      return;
+    }
     const obj = {};
     for (const f of fields) {
-      const el = form.elements[f.name];
-      if (!el) continue;
+      const el = form.elements.namedItem(f.name);
+      if (el.readOnly) continue;
       let v = el.type === 'checkbox' ? el.checked : el.value;
       if (f.type === 'number' && v !== '') v = Number(v);
       if (v === '') v = null;
       obj[f.name] = v;
     }
+    controls.forEach((button) => (button.disabled = true));
+    m.root.setAttribute('aria-busy', 'true');
+    form.inert = true;
+    m.root.focus({ preventScroll: true });
+    submit.textContent = 'Zapisywanie…';
     try {
       await onSubmit(obj);
       m.close();
     } catch (e) {
-      toast(e.message || 'Błąd zapisu', 'err');
+      controls.forEach((button) => (button.disabled = false));
+      m.root.removeAttribute('aria-busy');
+      form.inert = false;
+      submit.textContent = submitLabel;
+      for (const issue of e.data?.issues || []) {
+        const el = form.elements.namedItem(issue.path?.[0]);
+        if (inputs.includes(el)) invalid(el, 'Sprawdź wartość tego pola.');
+      }
+      feedback.textContent = formError(e);
+      feedback.hidden = false;
+      (form.querySelector('[aria-invalid="true"]') || feedback).focus();
     }
   };
 }
@@ -632,7 +780,8 @@ function openPeriodPicker() {
     fields: [
       {
         name: 'period',
-        label: 'Miesiąc (YYYY-MM)',
+        label: 'Miesiąc (RRRR-MM)',
+        required: true,
         type: 'text',
         placeholder: '2026-04',
         default: State.period,
@@ -876,6 +1025,7 @@ function bindCommandBar() {
   });
   document.addEventListener('keydown', (event) => {
     if (
+      document.querySelector('#modal-root .modal') ||
       event.key.toLowerCase() !== 'k' ||
       !(event.ctrlKey || event.metaKey) ||
       event.altKey ||
@@ -2312,24 +2462,64 @@ function bindPaymentChecks() {
   document.querySelectorAll('button.pay-chk').forEach((button) => {
     button.onclick = async () => {
       const id = Number(button.dataset.payId);
-      const entries = await Api.get('/payments/' + id + '/entries');
+      if (button.dataset.loading) return;
+      button.dataset.loading = 'true';
+      let payment, entries;
+      try {
+        [payment, entries] = await Promise.all([
+          Api.get('/payments/' + id),
+          Api.get('/payments/' + id + '/entries'),
+        ]);
+      } catch {
+        toast('Nie udało się pobrać danych wpłaty. Spróbuj ponownie.', 'err');
+        return;
+      } finally {
+        delete button.dataset.loading;
+      }
+      if (!button.isConnected || document.querySelector('#modal-root .modal')) return;
       const requestKey = crypto.randomUUID();
       formModal({
         title: 'Zaksięguj wpłatę',
+        submitLabel: 'Zaksięguj wpłatę',
+        context: {
+          title: payment.tenant_name || 'Bez przypisanego najemcy',
+          detail: [payment.property_name, payment.unit_code || payment.unit_name, periodLabel(payment.period)]
+            .filter(Boolean)
+            .join(' · '),
+          label: 'Do zapłaty bez kar',
+          value: fmtPLN2(payment.balance) + ' zł',
+        },
         fields: [
-          { name: 'amount', label: 'Kwota wpłaty (zł)', type: 'number', step: '0.01', required: true },
+          {
+            name: 'amount',
+            label: 'Kwota wpłaty (zł)',
+            min: 0.01,
+            max: 100000000,
+            type: 'number',
+            step: '0.01',
+            required: true,
+          },
           { name: 'received_on', label: 'Data wpływu', type: 'date', required: true },
           {
             name: 'history',
             label: 'Historia wpłat',
             type: 'textarea',
-            hint: 'Historia pozostaje zachowana. Nowa kwota zostanie dodana do salda.',
+            readonly: true,
+            full: true,
+            placeholder: 'Brak wcześniejszych wpłat.',
+            hint: 'Nowa wpłata zostanie dopisana do historii.',
           },
         ],
         initial: {
           received_on: todayISO(),
           history: entries
-            .map((e) => (e.received_on || 'Data nieznana') + ' · ' + fmtPLN(e.amount) + ' zł')
+            .map(
+              (e) =>
+                (e.received_on ? fmtDate(e.received_on) : 'Data nieznana') +
+                ' · ' +
+                fmtPLN2(e.amount) +
+                ' zł',
+            )
             .join('\n'),
         },
         onSubmit: async (body) => {
@@ -2342,7 +2532,6 @@ function bindPaymentChecks() {
           await render({ preserveScroll: true });
         },
       });
-      document.querySelector('#m-form [name="history"]').readOnly = true;
     };
   });
 }
@@ -2368,7 +2557,7 @@ async function doGenerateMonth() {
   const preview = await Api.post('/payments/preview-month', { period: State.period });
   confirmDialog({
     title: 'Generuj należności',
-    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. Bez umowy: ${preview.manual_decisions.length} pozycji do ręcznej decyzji (nie zostaną naliczone): ${preview.manual_decisions.map((item) => item.tenant_name || '—').join(', ')}. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.amount_mismatch ? ' (zapisana kwota różni się od wyliczenia ' + fmtPLN(item.calculated_rent + item.calculated_media) + ' zł, wymaga sprawdzenia)' : item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
+    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni.\n\nBez umowy: ${preview.manual_decisions.length} pozycji do ręcznej decyzji (nie zostaną naliczone): ${preview.manual_decisions.map((item) => item.tenant_name || '—').join(', ') || '—'}\n\n${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.amount_mismatch ? ' (zapisana kwota różni się od wyliczenia ' + fmtPLN(item.calculated_rent + item.calculated_media) + ' zł, wymaga sprawdzenia)' : item.exists ? ' (już istnieje)' : ''}`).join('\n\n')}`,
     onYes: async () => {
       const r = await Api.post('/payments/generate-month', { period: State.period });
       toast(
@@ -2454,7 +2643,7 @@ async function renderPayments(root) {
         <div class="ab-icon"><svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
         <div class="ab-text">
           <div class="ab-title">${pending.length} pozycji w otwartym miesiącu — ${escapeHtml(periodLabel(State.period))}</div>
-          <div class="ab-sub">Zaznacz checkboxy lub kliknij „Zamknij miesiąc".</div>
+          <div class="ab-sub">Przycisk + księguje wpłatę. Zamknięcie miesiąca zachowuje bieżące salda.</div>
         </div>
         <button class="ab-action" data-approve-month="${State.period}">Zamknij miesiąc →</button>
       </div>`
@@ -2573,7 +2762,7 @@ window.editPayment = async function (id) {
     title: id ? 'Edytuj płatność' : 'Dodaj należność',
     wide: true,
     fields: [
-      { name: 'period', label: 'Okres (YYYY-MM)', type: 'text', required: true },
+      { name: 'period', label: 'Okres (RRRR-MM)', type: 'text', required: true },
       {
         name: 'unit_id',
         label: 'Lokal',
@@ -2614,7 +2803,7 @@ window.editPayment = async function (id) {
     onSubmit: async (b) => {
       if (id) await Api.put(`/payments/${id}`, b);
       else await Api.post('/payments', b);
-      toast(id ? 'Zaktualizowano' : 'Dodano płatność');
+      toast(id ? 'Zaktualizowano płatność' : 'Dodano płatność');
       await render({ preserveScroll: true });
     },
   });
@@ -3143,7 +3332,7 @@ window.deleteProperty = async function (id, name) {
       : archive
         ? `Archiwizować ${name}? Rozliczenia, umowy i dokumenty pozostaną dostępne. Nie powstaną nowe automatyczne należności.`
         : `Usunąć "${name}" wraz z lokalami?`,
-    danger: true,
+    danger: !restore,
     onYes: async () => {
       if (restore || archive) await Api.post(`/properties/${id}/${restore ? 'restore' : 'archive'}`, {});
       else await Api.del(`/properties/${id}`);
@@ -3180,7 +3369,7 @@ window.editProperty = async function (id) {
       initial,
       onSubmit: async (b) => {
         await Api.put(`/properties/${id}`, b);
-        toast('Zaktualizowano');
+        toast('Zaktualizowano nieruchomość');
         render();
       },
     });
@@ -3625,7 +3814,7 @@ window.editTenant = async function (id) {
     onSubmit: async (b) => {
       if (id) await Api.put(`/tenants/${id}`, b);
       else await Api.post('/tenants', b);
-      toast(id ? 'Zaktualizowano' : 'Dodano najemcę');
+      toast(id ? 'Zaktualizowano dane najemcy' : 'Dodano najemcę');
       render();
     },
   });
@@ -4601,7 +4790,7 @@ window.editContract = async function (id) {
     onSubmit: async (b) => {
       if (id) await Api.put(`/contracts/${id}`, b);
       else await Api.post('/contracts', b);
-      toast(id ? 'Zaktualizowano' : 'Dodano umowę');
+      toast(id ? 'Zaktualizowano umowę' : 'Dodano umowę');
       render();
     },
   });
@@ -4638,7 +4827,6 @@ window.endContractFlow = async function (id) {
     onSubmit: async (b) => {
       await Api.post(`/contracts/${id}/end`, b);
       toast(b.tenancy_end_date > todayISO() ? 'Zaplanowano zakończenie najmu' : 'Najem zakończony');
-      document.getElementById('modal-root').innerHTML = '';
       render();
     },
   });
@@ -5529,7 +5717,7 @@ window.editExpense = async function (id) {
     onSubmit: async (b) => {
       if (id) await Api.put(`/expenses/${id}`, b);
       else await Api.post('/expenses', b);
-      toast(id ? 'Zaktualizowano' : 'Dodano koszt');
+      toast(id ? 'Zaktualizowano koszt' : 'Dodano koszt');
       render();
     },
   });
@@ -5694,6 +5882,7 @@ window.deleteOwnerCostForMonth = function (category, period, propertyId) {
   if (!checkbox || !checkbox.checked) return;
   confirmDialog({
     title: 'Usuń koszt z tego miesiąca',
+    confirmLabel: 'Usuń tylko w tym miesiącu',
     message: `Usunąć ten systemowy koszt tylko z ${periodLabel(period)}? Ustawienie dla kolejnych miesięcy pozostanie bez zmian.`,
     danger: true,
     onYes: async () => {
@@ -5827,7 +6016,7 @@ window.editTask = async function (id) {
     onSubmit: async (b) => {
       if (id) await Api.put(`/tasks/${id}`, b);
       else await Api.post('/tasks', b);
-      toast(id ? 'Zaktualizowano' : 'Dodano zadanie');
+      toast(id ? 'Zaktualizowano zadanie' : 'Dodano zadanie');
       render();
     },
   });
@@ -5849,7 +6038,7 @@ window.deleteTask = function (id) {
 window.toggleTask = function (id) {
   Api.put(`/tasks/${id}/toggle`)
     .then(() => {
-      toast('Zaktualizowano');
+      toast('Zaktualizowano status zadania');
       render();
     })
     .catch((e) => toast(e.message, 'err'));
