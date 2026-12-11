@@ -55,7 +55,11 @@ test('editing a note retains an automatic late fee after booking a receipt', asy
     });
     expect(updated.ok()).toBeTruthy();
     expect((await updated.json()).late_fee_amount).toBe(50);
-    expect((await f.read()).total_paid).toBe(1000);
+    expect(await f.read()).toMatchObject({ total_paid: 1000, rent_amount: 1000, notes: 'Notatka kontrolna' });
+    const url = '/api/tenants/' + f.tenant.id;
+    expect((await request.put(url, { data: { status: 'inactive' } })).ok()).toBeTruthy();
+    expect((await request.put(url, { data: { notes: 'Historia' } })).ok()).toBeTruthy();
+    expect(await (await request.get(url)).json()).toMatchObject({ status: 'inactive', notes: 'Historia' });
   } finally {
     await f.cleanup();
   }

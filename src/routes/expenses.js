@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { ownerExpenseRows, getOwnerCosts, appendOwnerCostCategories } = require('../utils/owner-costs');
 const { assertRefs, canAccessExpense, ownerId } = require('../utils/scope');
 const { requireAdmin } = require('../middleware/auth');
@@ -146,7 +146,7 @@ router.post('/', validate(ExpenseSchema), (req, res) => {
   res.status(201).json(db.prepare('SELECT * FROM expenses WHERE id = ?').get(r.lastInsertRowid));
 });
 
-router.put('/:id', validate(ExpenseSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(ExpenseSchema), (req, res) => {
   if (!canAccessExpense(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (!assertRefs(db, req, { property_id: req.body.property_id, unit_id: req.body.unit_id }))
     return res.status(404).json({ error: 'related_not_found' });

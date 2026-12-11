@@ -92,7 +92,7 @@ const ModelIntentSchema = z.object({
     .optional(),
   priority: z.enum(['low', 'med', 'high']).nullable().optional(),
   tone: z.enum(['gentle', 'firm', 'default']).nullable().optional(),
-  filters: z.record(z.unknown()).nullable().optional(),
+  filters: z.record(z.string(), z.unknown()).nullable().optional(),
   confidence: z.coerce.number().min(0).max(1).optional(),
 });
 

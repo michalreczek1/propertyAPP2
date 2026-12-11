@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { dueDate, currentPeriod, isValidPeriod } = require('../utils/period');
 const { assertRefs, canAccessPayment, ownerId } = require('../utils/scope');
 const { assertUnitOpen } = require('../utils/rental-lifecycle');
@@ -215,7 +215,7 @@ router.post('/', validate(PaymentSchema), (req, res) => {
   res.status(201).json(decoratePayment(db.prepare(paymentJoinSql('WHERE p.id = ?')).get(r.lastInsertRowid)));
 });
 
-router.put('/:id', validate(PaymentSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(PaymentSchema), (req, res) => {
   if (!canAccessPayment(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (!assertRefs(db, req, { tenant_id: req.body.tenant_id, unit_id: req.body.unit_id }))
     return res.status(404).json({ error: 'related_not_found' });

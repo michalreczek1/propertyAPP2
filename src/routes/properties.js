@@ -4,7 +4,7 @@ const { z } = require('zod');
 const db = require('../db');
 const { propertyHasHistory } = require('../utils/rental-history');
 const { syncRentalOccupancy } = require('../utils/rental-lifecycle');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { canAccessProperty, ownerId, propertyScope } = require('../utils/scope');
 
 const PropertySchema = z.object({
@@ -55,7 +55,7 @@ router.post('/', validate(PropertySchema), (req, res) => {
   res.status(201).json(db.prepare('SELECT * FROM properties WHERE id = ?').get(r.lastInsertRowid));
 });
 
-router.put('/:id', validate(PropertySchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(PropertySchema), (req, res) => {
   if (!canAccessProperty(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   const fields = ['name', 'address', 'district', 'type', 'notes'].filter((f) => req.body[f] !== undefined);
   if (!fields.length) return res.status(400).json({ error: 'no_fields' });

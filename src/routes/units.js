@@ -4,7 +4,7 @@ const { z } = require('zod');
 const db = require('../db');
 const { unitHasHistory } = require('../utils/rental-history');
 const { syncRentalOccupancy } = require('../utils/rental-lifecycle');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { canAccessProperty, canAccessUnit, propertyScope } = require('../utils/scope');
 
 const UnitSchema = z.object({
@@ -82,7 +82,7 @@ router.post('/', validate(UnitSchema), (req, res) => {
   res.status(201).json(db.prepare('SELECT * FROM units WHERE id = ?').get(r.lastInsertRowid));
 });
 
-router.put('/:id', validate(UnitSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(UnitSchema), (req, res) => {
   if (!canAccessUnit(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (
     req.body.property_id &&

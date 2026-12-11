@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { assertRefs, canAccessTask, ownerId } = require('../utils/scope');
 
 const TaskSchema = z.object({
@@ -94,7 +94,7 @@ router.post('/', validate(TaskSchema), (req, res) => {
   res.status(201).json(db.prepare('SELECT * FROM tasks WHERE id = ?').get(r.lastInsertRowid));
 });
 
-router.put('/:id', validate(TaskSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(TaskSchema), (req, res) => {
   if (!canAccessTask(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (
     !assertRefs(db, req, {

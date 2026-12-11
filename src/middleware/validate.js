@@ -9,4 +9,17 @@ function validate(schema, where = 'body') {
     next();
   };
 }
-module.exports = { validate };
+// Zod 4 applies defaults even inside partial schemas. Updates may only
+// write keys supplied by the caller, while retaining validation and coercion.
+function validateUpdate(schema) {
+  const partial = schema.partial();
+  return (req, _res, next) => {
+    const parsed = partial.safeParse(req.body);
+    if (!parsed.success) return next(parsed.error);
+    req.body = Object.fromEntries(
+      Object.entries(parsed.data).filter(([key]) => Object.hasOwn(req.body, key)),
+    );
+    next();
+  };
+}
+module.exports = { validate, validateUpdate };

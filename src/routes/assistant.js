@@ -7,7 +7,7 @@ const { deleteAlias, listAliases, seedDefaultAliases, upsertAlias } = require('.
 
 function handleError(res, err) {
   if (err instanceof ZodError) {
-    return res.status(400).json({ error: 'validation_error', details: err.errors });
+    return res.status(400).json({ error: 'validation_error', details: err.issues });
   }
   return res.status(err.status || 500).json({ error: err.message || 'assistant_error' });
 }

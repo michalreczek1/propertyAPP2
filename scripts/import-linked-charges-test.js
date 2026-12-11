@@ -62,6 +62,46 @@ try {
   );
   assert.deepEqual(db.prepare('SELECT * FROM payments').all(), original);
   assert.deepEqual(db.prepare('SELECT * FROM payment_entries').all(), ledger);
+  const { planLinks, applyLinks, protectedDigest } = require('./link-historical-charges');
+  const insert = db.prepare(
+    'INSERT INTO payments(period,tenant_id,unit_id,rent_amount,media_amount,total_paid,closed_at) VALUES(?,?,?, ?,200,500,?)',
+  );
+  const eligible = insert.run('2025-01', tenant, unit, 1000, null).lastInsertRowid;
+  insert.run('2025-02', tenant, unit, 900, null);
+  insert.run('2025-03', tenant, unit, 1000, '2025-04-01');
+  insert.run('2025-04', tenant, unit, 1000, null);
+  insert.run('2025-05', tenant, unit, 1100, null);
+  insert.run('2025-06', tenant, unit, 1100, null);
+  insert.run('2025-07', tenant, unit, 1100, null);
+  insert.run('2025-11', tenant, unit, 1100, null);
+  db.prepare(
+    "INSERT INTO contracts(tenant_id,unit_id,start_date,tenancy_end_date,status,rent,media_advance) VALUES(?,?,'2025-04-01','2025-04-30','ended',900,200)",
+  ).run(tenant, unit);
+  db.prepare(
+    "INSERT INTO contract_amendments(contract_id,amendment_number,effective_date,status,rent) VALUES(?,'A','2025-05-10','signed',1100)",
+  ).run(contract);
+  db.prepare(
+    "INSERT INTO report_versions(scope_key,period,version,reason,snapshot_json) VALUES('all','2025-07',1,'test','{}')",
+  ).run();
+  const before = protectedDigest(db);
+  const plan = planLinks(db);
+  assert.deepEqual(plan.links, [
+    [eligible, contract],
+    [eligible + 5, contract],
+  ]);
+  assert.deepEqual(plan.skipped, {
+    different_terms: 1,
+    closed: 2,
+    ambiguous: 1,
+    partial_or_changed: 1,
+    existing: 1,
+  });
+  assert.throws(() => applyLinks(db, 'stale'), /plan changed/);
+  assert.deepEqual(planLinks(db), plan);
+  assert.equal(applyLinks(db, plan.token).linked, 2);
+  assert.equal(planLinks(db).links.length, 0);
+  assert.equal(protectedDigest(db), before);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action='link'").get().n, 2);
   console.log(
     '✓ XLSX reimport preserves contract-linked charges and receipts; conflicting values require review',
   );

@@ -5,7 +5,7 @@ const fs = require('fs');
 const multer = require('multer');
 const { z } = require('zod');
 const db = require('../db');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const {
   assertRefs,
   canAccessContract,
@@ -1132,7 +1132,7 @@ router.post('/', validate(ContractSchema.extend({ tenancy_end_date: endDay.optio
   res.status(201).json(db.prepare('SELECT * FROM contracts WHERE id = ?').get(id));
 });
 
-router.put('/:id', validate(ContractSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(ContractSchema), (req, res) => {
   if (!canAccessContract(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (req.body.tenant_id && !canAccessTenant(db, req, req.body.tenant_id))
     return res.status(404).json({ error: 'tenant_not_found' });

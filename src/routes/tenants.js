@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const db = require('../db');
-const { validate } = require('../middleware/validate');
+const { validate, validateUpdate } = require('../middleware/validate');
 const { assertRefs, canAccessTenant, ownerId } = require('../utils/scope');
 const {
   amendmentHistory,
@@ -287,7 +287,7 @@ router.post('/', validate(TenantSchema), (req, res) => {
   }
 });
 
-router.put('/:id', validate(TenantSchema.partial()), (req, res) => {
+router.put('/:id', validateUpdate(TenantSchema), (req, res) => {
   if (!canAccessTenant(db, req, req.params.id)) return res.status(404).json({ error: 'not_found' });
   if (!assertRefs(db, req, { unit_id: req.body.current_unit_id }))
     return res.status(404).json({ error: 'unit_not_found' });
