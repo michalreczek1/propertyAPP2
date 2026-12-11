@@ -93,6 +93,41 @@ async function main() {
     assert.equal(planRecovery(db, baseline).conflicts.length, 1);
     assert.throws(() => recoverAssignments(db, baseline, 1), /Manual changes/);
     assert.equal(financialFingerprint(db), history);
+    db.exec(`
+      INSERT INTO contract_amendments(contract_id,amendment_number,effective_date,new_end_date,status,rent)
+        VALUES(1,'A1','2025-02-01','2026-03-31','signed',1200);
+      UPDATE tenants SET current_unit_id=1 WHERE id=1;
+      UPDATE contracts SET tenancy_end_date='2027-03-31',deactivate_on_end=1,workflow_stage='ending' WHERE id=1;
+      INSERT INTO tenants(id,name,status) VALUES(10,'Successor','active');
+      INSERT INTO contracts(id,tenant_id,unit_id,start_date,rent,status) VALUES(10,10,1,'2027-04-01',1500,'active');
+    `);
+    syncRentalOccupancy(db, '2027-03-31');
+    assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id=1').get().current_unit_id, 1);
+    assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id=10').get().current_unit_id, null);
+    for (let i = 0; i < 2; i++) syncRentalOccupancy(db, '2027-04-01');
+    assert.deepEqual(db.prepare('SELECT current_unit_id,status FROM tenants WHERE id=1').get(), {
+      current_unit_id: null,
+      status: 'inactive',
+    });
+    assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id=10').get().current_unit_id, 1);
+    assert.equal(db.prepare('SELECT end_date FROM contracts WHERE id=1').get().end_date, '2025-01-31');
+    assert.equal(
+      db
+        .prepare("SELECT count(*) n FROM contract_workflow_events WHERE contract_id=1 AND to_stage='ended'")
+        .get().n,
+      1,
+    );
+    const [ended] = decorateContractsWithTerms(db, [db.prepare('SELECT * FROM contracts WHERE id=1').get()], {
+      asOf: '2027-04-01',
+    });
+    assert.equal(ended.base_terms.end_date, '2025-01-31');
+    assert.equal(ended.effective_end_date, '2026-03-31');
+    assert.equal(ended.tenancy_end_date, '2027-03-31');
+    assert.equal(
+      generateMonthlyCharges(db, {}, '2027-03', 10, true).items.find((p) => p.contract_id === 1).rent_amount,
+      1200,
+    );
+    assert.ok(!generateMonthlyCharges(db, {}, '2027-04', 10, true).items.some((p) => p.contract_id === 1));
     console.log(
       '✓ Continuation preserves active/manual assignments, inactive tenants, future starts, full charges and financial history; guarded recovery is atomic and idempotent',
     );

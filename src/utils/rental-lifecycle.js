@@ -1,6 +1,5 @@
 'use strict';
 const { todayLocalISO } = require('./period');
-const { decorateContractsWithTerms } = require('./contract-amendments');
 
 function validDate(value) {
   if (!value) return true;
@@ -32,20 +31,46 @@ function assertUnitOpen(db, unitId) {
   if (unit && (unit.archived_at || unit.property_archived_at))
     throw Object.assign(new Error('archived_unit_cannot_receive_new_charges_or_contracts'), { status: 409 });
 }
+function finishTenancy(db, contract) {
+  db.prepare("UPDATE contracts SET status='ended', workflow_stage='ended' WHERE id=?").run(contract.id);
+  db.prepare('UPDATE tenants SET current_unit_id=NULL WHERE id=? AND current_unit_id=?').run(
+    contract.tenant_id,
+    contract.unit_id,
+  );
+  if (contract.deactivate_on_end) {
+    db.prepare(
+      `UPDATE tenants SET status='inactive' WHERE id=? AND current_unit_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM contracts WHERE tenant_id=? AND status='active')`,
+    ).run(contract.tenant_id, contract.tenant_id);
+  }
+}
+
 // Start scheduled tenancies without deleting manual or historical assignments.
 // An elapsed contract date must never evict a tenant or reactivate an inactive one.
 function syncRentalOccupancy(db, date = todayLocalISO()) {
-  const contracts = decorateContractsWithTerms(db, db.prepare('SELECT * FROM contracts').all(), {
-    asOf: date,
-  });
-  const units = db
-    .prepare(
-      'SELECT u.*, p.archived_at AS property_archived_at FROM units u JOIN properties p ON p.id = u.property_id',
-    )
-    .all();
-  const closed = new Set(units.filter((u) => u.archived_at || u.property_archived_at).map((u) => u.id));
-  const active = contracts.filter((c) => lifecycleStatus(c, date) === 'active' && !closed.has(c.unit_id));
   db.transaction(() => {
+    // A scheduled date is the final occupied day. Only explicit decisions set it.
+    const due = db
+      .prepare("SELECT * FROM contracts WHERE status='active' AND tenancy_end_date < ?")
+      .all(date);
+    for (const contract of due) {
+      finishTenancy(db, contract);
+      db.prepare(
+        "INSERT INTO contract_workflow_events(contract_id,from_stage,to_stage,note) VALUES(?,?,'ended',?)",
+      ).run(
+        contract.id,
+        contract.workflow_stage,
+        'Wykonano zakończenie najmu z dniem ' + contract.tenancy_end_date,
+      );
+    }
+    const contracts = db.prepare('SELECT id,tenant_id,unit_id,status,start_date FROM contracts').all();
+    const units = db
+      .prepare(
+        'SELECT u.*, p.archived_at AS property_archived_at FROM units u JOIN properties p ON p.id = u.property_id',
+      )
+      .all();
+    const closed = new Set(units.filter((u) => u.archived_at || u.property_archived_at).map((u) => u.id));
+    const active = contracts.filter((c) => lifecycleStatus(c, date) === 'active' && !closed.has(c.unit_id));
     const tenants = db.prepare('SELECT id, current_unit_id, status FROM tenants').all();
     for (const tenant of tenants) {
       const current = active.find((c) => c.tenant_id === tenant.id);
@@ -82,4 +107,4 @@ function syncRentalOccupancy(db, date = todayLocalISO()) {
     }
   })();
 }
-module.exports = { assertContractDates, assertUnitOpen, lifecycleStatus, syncRentalOccupancy };
+module.exports = { finishTenancy, assertContractDates, assertUnitOpen, lifecycleStatus, syncRentalOccupancy };

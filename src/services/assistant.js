@@ -1590,7 +1590,7 @@ function tenantCountAnswer(req, model, message, period) {
     JOIN properties p ON p.id = u.property_id
     WHERE p.id IN (${placeholders})
       AND COALESCE(c.start_date, '1900-01-01') <= ?
-      AND (c.status = 'active' OR COALESCE(c.end_date, '9999-12-31') >= ?)
+      AND (c.tenancy_end_date >= ? OR (c.status='active' AND c.tenancy_end_date IS NULL))
       ${scoped ? 'AND p.owner_user_id = ?' : ''}
   `,
     )

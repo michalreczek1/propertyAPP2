@@ -87,6 +87,9 @@ for (const width of [1440, 390]) {
       for (const field of ['total_paid', 'paid_date', 'rent_amount', 'media_amount', 'tenant_id', 'unit_id'])
         expect(after[field]).toEqual(before[field]);
       expect(await (await request.get('/api/payments/' + payment.id + '/entries')).json()).toEqual(entries);
+      await page.goto('/#dashboard');
+      await expect(page.locator('#dashboard-revenue')).toContainText('należności');
+      await expect(page.getByText('Wpłaty na media', { exact: true })).toHaveCount(1);
       await page.goto('/#najemcy');
       await page.locator('#ten-q').fill(name);
       await expect(page.locator('.tenant-row:not(.tenant-row-head)').filter({ hasText: name })).toContainText(
@@ -114,6 +117,10 @@ for (const width of [1440, 390]) {
         data: { end_date: date, set_tenant_inactive: true },
       });
       expect(ended.ok()).toBeTruthy();
+      const history = await (await request.get('/api/contracts/' + contract.id)).json();
+      expect(history.end_date).toBe('2021-01-31');
+      expect(history.current_terms.end_date).toBe('2021-01-31');
+      expect(history.tenancy_end_date).toBe(date);
       for (let repeat = 0; repeat < 3; repeat++) {
         tenantNow = await (await request.get('/api/tenants/' + tenant.id)).json();
         expect(tenantNow.current_unit_id).toBeNull();

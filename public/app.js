@@ -106,14 +106,6 @@ function todayISO() {
 function periodFromDateISO(date) {
   return String(date || todayISO()).slice(0, 7);
 }
-function monthEndISO(period) {
-  const [y, m] = String(period || currentPeriodISO())
-    .split('-')
-    .map(Number);
-  const d = new Date(y, m, 0);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 // ─── HELPERY FORMATU ────────────────────────────────────────────────
 function fmtPLN(v) {
   if (v == null || v === '') return '0';
@@ -1086,7 +1078,7 @@ function showOnboardingStep(state, data) {
       'Wpisz warunki najmu. Szkic nie aktywuje umowy; wybierz status Aktywna tylko wtedy, gdy najem już obowiązuje. Dokument dołączysz później w zakładce Umowy.';
     fields = [
       { name: 'start_date', label: 'Data rozpoczęcia', type: 'date', required: true },
-      { name: 'end_date', label: 'Data zakończenia (opcjonalnie)', type: 'date' },
+      { name: 'end_date', label: 'Koniec dokumentu (opcjonalnie)', type: 'date' },
       { name: 'rent', label: 'Czynsz [PLN]', type: 'number', step: '0.01', required: true },
       {
         name: 'media_advance',
@@ -1117,7 +1109,7 @@ function showOnboardingStep(state, data) {
     };
   } else if (state.step === 5) {
     note =
-      'Utwórz harmonogram należności na wybrany miesiąc. Kwoty pochodzą z aktywnych umów lub stawek lokali aktywnych najemców. Płatności będą oczekiwać na wpłatę. Stawka podatku dotyczy całego konta.';
+      'Utwórz harmonogram należności na wybrany miesiąc. Kwoty wynikają z umów. Brak umowy wymaga ręcznej decyzji. Płatności będą oczekiwać na wpłatę. Stawka podatku dotyczy całego konta.';
     fields = [
       { name: 'period', label: 'Pierwszy miesiąc rozliczenia', type: 'month', required: true },
       { name: 'tax_rate', label: 'Stawka ryczałtu [%]', type: 'number', step: '0.01', required: true },
@@ -1780,7 +1772,7 @@ async function renderDashboard(root) {
         <div class="ab-icon"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
         <div class="ab-text"><div class="ab-title">Brak płatności za ${escapeHtml(periodLabel(State.period))}</div>
           <div class="ab-sub">Wygeneruj harmonogram dla aktywnych umów — kwoty z umów, status „oczekuje".</div></div>
-        <button class="ab-action" id="gen-month">Generuj raport →</button>
+        <button class="ab-action" id="gen-month">Generuj należności →</button>
       </div>`
         : ''
     }
@@ -1790,7 +1782,7 @@ async function renderDashboard(root) {
         <span class="kh-label">Przychód miesiąca ${d.closure ? `(zamknięty v${d.closure.version}${d.closure.has_changes ? ' · oczekuje korekta' : ''})` : ''} <span class="live-dot"></span></span>
         <span class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></span>
         <span class="kh-delta">${deltaPill(r.delta_vs_prev)}</span>
-        <span class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} najemców · z ${fmtPLN(r.expected || 0)} oczekiwanych</span>
+        <span class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} należności · oczekiwano ${fmtPLN(r.expected || 0)} zł</span>
       </button>
       <div class="kpi-sm">
         <div class="ks-icon ki-e"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
@@ -1800,9 +1792,9 @@ async function renderDashboard(root) {
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-c"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
-        <div class="ks-label">Media + czynsz w przychodach</div>
+        <div class="ks-label">Wpłaty na media</div>
         <div class="ks-val">${fmtPLN(r.media)}<span class="ks-unit">PLN</span></div>
-        <div class="ks-delta delta-n">z zatwierdzonych</div>
+        <div class="ks-delta delta-n">część wpłat</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-r"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
@@ -1828,7 +1820,7 @@ async function renderDashboard(root) {
       <div class="gc">
         <div class="ch">
           <div><div class="ch-title">Płatności bieżącego miesiąca</div>
-            <div class="ch-sub">${escapeHtml(periodLabel(State.period))} · ${noPayments ? 'brak harmonogramu' : `${paidCount}/${d.current_payments.length} zatwierdzonych · ${fmtPLN(r.gross)} PLN`}</div></div>
+            <div class="ch-sub">${escapeHtml(periodLabel(State.period))} · ${noPayments ? 'brak harmonogramu' : `${paidCount}/${d.current_payments.length} opłaconych · ${fmtPLN(r.gross)} PLN`}</div></div>
           <div style="display:flex;gap:8px;align-items:center">
             ${pendingCount > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${State.period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${pendingCount})</button>` : ''}
             <span class="ch-action" data-go="platnosci">Wszystkie →</span>
@@ -1836,14 +1828,14 @@ async function renderDashboard(root) {
         </div>
         ${
           noPayments
-            ? `<div style="padding:24px">${emptyState('Brak płatności w tym okresie.', 'Kliknij „Generuj raport" w banerze powyżej.')}</div>`
+            ? `<div style="padding:24px">${emptyState('Brak płatności w tym okresie.', 'Kliknij „Generuj należności" w banerze powyżej.')}</div>`
             : `
         <div class="t-fluid">${paymentsTable(d.current_payments, false, true)}</div>`
         }
       </div>
 
       <div class="gc">
-        <div class="ch"><div><div class="ch-title">Obłożenie</div><div class="ch-sub">${escapeHtml(periodLabel(State.period))}</div></div>
+        <div class="ch"><div><div class="ch-title">Obłożenie</div><div class="ch-sub">${occ.by_contract ? 'Według umów · ' : ''}${fmtDate(occ.as_of)}</div></div>
           ${chip(occ.total && occ.rented === occ.total ? 'chip-e' : 'chip-a', `${occ.total ? Math.round((occ.rented / occ.total) * 100) : 0}%`, occ.rented === occ.total)}
         </div>
         <div class="occ-ring-wrap">
@@ -1860,9 +1852,9 @@ async function renderDashboard(root) {
               <div class="occ-unit">
                 <div style="min-width:0;flex:1">
                   <div class="ou-room dashboard-cell-edit" role="button" tabindex="0" data-dashboard-property="${u.property_id}" aria-label="Edytuj nieruchomość">${escapeHtml(u.property_name || '—')} · ${escapeHtml(u.code || u.unit_name || '')}</div>
-                  <div class="ou-name${u.tenant_id ? ' dashboard-cell-edit' : ''}" ${u.tenant_id ? `role="button" tabindex="0" data-dashboard-tenant="${u.tenant_id}" aria-label="Edytuj najemcę"` : ''} style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.tenant_name || '— wolne —')}</div>
+                  <div class="ou-name${u.tenant_id ? ' dashboard-cell-edit' : ''}" ${u.tenant_id ? `role="button" tabindex="0" data-dashboard-tenant="${u.tenant_id}" aria-label="Edytuj najemcę"` : ''} style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.tenant_name || (occ.by_contract ? 'Brak umowy' : '— wolne —'))}</div>
                 </div>
-                <div class="ou-rent dashboard-cell-edit" role="button" tabindex="0" data-dashboard-unit="${u.id}" aria-label="Edytuj lokal">${fmtPLN(u.monthly || 0)} zł</div>
+                <div class="ou-rent dashboard-cell-edit" role="button" tabindex="0" data-dashboard-unit="${u.id}" aria-label="Edytuj lokal">${u.monthly == null ? '—' : fmtPLN(u.monthly) + ' zł'}</div>
               </div>`,
               )
               .join('')}
@@ -1874,7 +1866,7 @@ async function renderDashboard(root) {
     <div class="dash-bottom">
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">Przychody, koszty i podatek</div><div class="ch-sub">12 miesięcy · zatwierdzone wpłaty</div></div>
+          <div><div class="ch-title">Przychody, koszty i podatek</div><div class="ch-sub">12 miesięcy · zaksięgowane wpłaty</div></div>
           <div class="legend">
             <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Przychód</div>
             <div class="leg"><div class="leg-sq" style="background:#06b6d4"></div>Media</div>
@@ -1915,7 +1907,7 @@ async function renderDashboard(root) {
     </div>
 
     <div class="gc">
-      <div class="ch"><div><div class="ch-title">Rozliczenie ${escapeHtml(periodLabel(State.period))}</div><div class="ch-sub">automatyczne — z zatwierdzonych wpłat i kosztów</div></div></div>
+      <div class="ch"><div><div class="ch-title">Rozliczenie ${escapeHtml(periodLabel(State.period))}</div><div class="ch-sub">automatyczne — z zaksięgowanych wpłat i kosztów</div></div></div>
       <div class="settle-grid">
         <div class="settle-cell"><div class="settle-lbl">Przychody (zatwierdzone)</div><div class="settle-val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</div><div class="settle-sub">z ${fmtPLN(r.expected || 0)} oczekiwanych</div></div>
         <div class="settle-cell"><div class="settle-lbl">Koszty</div><div class="settle-val dashboard-cell-edit" role="button" tabindex="0" data-dashboard-costs="all" aria-label="Edytuj koszty miesiąca" style="color:var(--rose)">− ${fmtPLN(e.total)} zł</div><div class="settle-sub">${e.by_category && e.by_category.length ? `${e.by_category.length} kategorii` : 'brak wpisów'}</div></div>
@@ -2063,7 +2055,7 @@ function openRevenueSummary(dashboard) {
           ${surplus > 0 ? `<tr><th scope="row">Nadwyżka wpłat</th><td class="mono-e">${fmtPLN2(surplus)} zł</td></tr>` : ''}
         </tbody>
       </table>
-      <p class="revenue-summary-note">Czynsz, media i inne opłaty, bez kar. Wpłacono obejmuje wpłaty zatwierdzone i częściowe.</p>
+      <p class="revenue-summary-note">Czynsz, media i inne opłaty, bez kar. Wpłacono obejmuje zaksięgowane wpłaty i częściowe.</p>
     </div>`,
     onClose: () => trigger?.focus({ preventScroll: true }),
   });
@@ -2374,8 +2366,8 @@ function bindApproveMonth() {
 async function doGenerateMonth() {
   const preview = await Api.post('/payments/preview-month', { period: State.period });
   confirmDialog({
-    title: 'Generuj raport',
-    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. Bez umowy: ${preview.manual_decisions.length} pozycji do ręcznej decyzji (nie zostaną naliczone): ${preview.manual_decisions.map((item) => item.tenant_name || '—').join(', ')}. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
+    title: 'Generuj należności',
+    message: `Utworzyć ${preview.created} należności na ${periodLabel(State.period)}? Kwoty za część miesiąca są proporcjonalne do liczby dni. Bez umowy: ${preview.manual_decisions.length} pozycji do ręcznej decyzji (nie zostaną naliczone): ${preview.manual_decisions.map((item) => item.tenant_name || '—').join(', ')}. ${preview.items.map((item) => `${item.tenant_name || '—'} · umowa ${item.contract_id || 'brak'} · ${item.start_date || ''}–${item.end_date || ''} · ${fmtPLN(item.rent_amount + item.media_amount)} zł${item.amount_mismatch ? ' (zapisana kwota różni się od wyliczenia ' + fmtPLN(item.calculated_rent + item.calculated_media) + ' zł, wymaga sprawdzenia)' : item.exists ? ' (już istnieje)' : ''}`).join('; ')}`,
     onYes: async () => {
       const r = await Api.post('/payments/generate-month', { period: State.period });
       toast(
@@ -2416,7 +2408,7 @@ async function renderPayments(root) {
   setTopbar(
     VIEW_TITLES.platnosci,
     `${periodLabel(State.period)} · ${all.length} płatności w okresie 12m`,
-    `<button class="tb-btn tb-ghost" id="btn-gen"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Generuj miesiąc</button>
+    `<button class="tb-btn tb-ghost" id="btn-gen"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Generuj należności</button>
      <button class="tb-btn tb-ghost" id="btn-csv"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>CSV</button>
      <button class="tb-btn tb-primary" id="btn-add"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj wpłatę</button>`,
   );
@@ -2492,7 +2484,7 @@ async function renderPayments(root) {
                   return `<div class="gc">
               <div class="ch">
                 <div><div class="ch-title">${escapeHtml(periodLabel(period))}</div>
-                  <div class="ch-sub">${paidN}/${rows.length} zatwierdzonych · suma ${fmtPLN(sum)} zł</div></div>
+                  <div class="ch-sub">${paidN}/${rows.length} opłaconych · suma ${fmtPLN(sum)} zł</div></div>
                 <div style="display:flex;gap:8px;align-items:center">
                   <span class="chip ${allPaid ? 'chip-e' : 'chip-a'}">${allPaid ? '✓ Zatwierdzony' : '⏳ Oczekuje'}</span>
                   ${remN > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${remN})</button>` : ''}
@@ -2510,7 +2502,7 @@ async function renderPayments(root) {
           <div class="ch"><div><div class="ch-title">Nadchodzące</div><div class="ch-sub">${escapeHtml(periodLabel(shiftPeriod(State.period, +1)))}</div></div></div>
           ${(() => {
             if (!upcoming.length)
-              return `<div style="padding:18px">${emptyState('Brak harmonogramu na kolejny miesiąc.', 'Przejdź do następnego okresu i kliknij „Generuj miesiąc".')}</div>`;
+              return `<div style="padding:18px">${emptyState('Brak harmonogramu na kolejny miesiąc.', 'Przejdź do następnego okresu i kliknij „Generuj należności".')}</div>`;
             return `<div class="upcoming-list">${upcoming
               .slice(0, 8)
               .map((p) => {
@@ -3039,7 +3031,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button class="tb-btn tb-ghost" onclick="openTenantDetails(${u.tenant_id})" style="font-size:12px">Najemca</button>
                 ${c ? `<button class="tb-btn tb-ghost" onclick="editContract(${c.id})" style="font-size:12px">Umowa</button>` : ''}
-                ${c ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" style="font-size:12px">Zakończ umowę</button>` : ''}
+                ${c ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" style="font-size:12px">Zakończ najem</button>` : ''}
                 <button class="tb-btn tb-ghost" onclick="tenantTurnover(${u.id}, ${c ? c.id : 'null'})" style="font-size:12px">Zmień najemcę</button>
                 <button class="tb-btn tb-ghost" onclick="editUnit(${u.id})" style="font-size:12px">Lokal</button>
               </div>`
@@ -3092,7 +3084,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
         <div class="rooms-row head">
           <div>Pokój</div><div>Najemca</div><div class="rr-col-status">Status</div>
           <div class="rr-col-rent">Czynsz</div><div class="rr-col-media">Media</div>
-          <div>Łącznie</div><div class="rr-col-end">Umowa do</div><div></div>
+          <div>Łącznie</div><div class="rr-col-end">Dokument do</div><div></div>
         </div>
         ${units
           .map((u) => {
@@ -3119,7 +3111,7 @@ function renderPropertyCard(p, units, contracts, payments, expenses, idx) {
             <div class="${isWarn ? 'rr-num-a' : 'rr-num-e'}">${fmtPLN(total)} zł</div>
             <div class="rr-num rr-col-end" style="${isWarn ? 'color:var(--amber)' : ''}">${terms?.end_date ? fmtDate(terms.end_date) + (isWarn ? ' ⚠' : '') : '—'}</div>
             <div class="rr-actions">
-              ${c ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ umowę" style="font-size:11px;padding:0 8px;height:30px">Zakończ</button>` : ''}
+              ${c ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ najem" style="font-size:11px;padding:0 8px;height:30px">Zakończ</button>` : ''}
               <button class="tb-btn ${c ? 'tb-ghost' : 'tb-primary'}" onclick="tenantTurnover(${u.id}, ${c ? c.id : 'null'})" title="${c ? 'Zmień najemcę' : 'Dodaj najemcę'}" style="font-size:11px;padding:0 8px;height:30px">${c ? 'Zmień' : 'Dodaj'}</button>
               <button class="icon-btn" onclick="editUnit(${u.id})" title="Edytuj lokal"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
               ${c ? `<button class="icon-btn" onclick="editContract(${c.id})" title="Edytuj umowę"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>` : ''}
@@ -3464,7 +3456,7 @@ async function renderTenants(root) {
                   <div></div>
                   <div>Najemca</div>
                   <div>Lokal</div>
-                  <div>Umowa do</div>
+                  <div>Dokument do</div>
                   <div>Terminowość</div>
                   <div>Czynsz</div>
                   <div>Status</div>
@@ -3573,12 +3565,7 @@ function tenantRow(t, payments) {
     : null;
   const isWarn = contractState && ['Wygasa', 'Po terminie'].includes(contractState.label);
   const pctColor = pct >= 90 ? 'emerald' : pct >= 70 ? 'amber' : 'rose';
-  const endStr =
-    contractState?.label === 'Na czas nieokreślony'
-      ? 'bezterminowo'
-      : t.contract_end
-        ? fmtDate(t.contract_end) + (isWarn ? ' ⚠' : '')
-        : '—';
+  const endStr = t.contract_end ? fmtDate(t.contract_end) + (isWarn ? ' ⚠' : '') : '—';
   return `
     <div class="tenant-row${isWarn ? ' tenant-row-warn' : ''}" onclick="openTenantDetails(${t.id})">
       <div>${(() => {
@@ -4212,7 +4199,7 @@ window.openTenantDetails = async function (id) {
         <div><span style="color:var(--text-subtle)">Email:</span> <span style="color:var(--t1)">${escapeHtml(t.email || '—')}</span></div>
         <div><span style="color:var(--text-subtle)">SMS:</span> <span style="color:var(--t1)">${t.sms_disabled ? 'wyłączone' : t.sms_consent ? 'zgoda aktywna' : 'brak zgody'}</span></div>
         <div><span style="color:var(--text-subtle)">Czynsz mies.:</span> <span style="color:var(--emerald);font-family:var(--mono);font-weight:600">${fmtPLN(monthly)} zł</span></div>
-        <div><span style="color:var(--text-subtle)">Umowa do:</span> <span style="color:var(--t1)">${fmtDate(t.contract_end)}</span></div>
+        <div><span style="color:var(--text-subtle)">Dokument do:</span> <span style="color:var(--t1)">${fmtDate(t.contract_end)}</span></div>
         ${t.notes ? `<div style="grid-column:span 2"><span style="color:var(--text-subtle)">Notatka:</span> <span style="color:var(--t1)">${escapeHtml(t.notes)}</span></div>` : ''}
       </div>
       <div class="tenant-detail-tabs" role="tablist"><button type="button" class="tenant-detail-tab active" id="td-documents-tab">Dokumenty najmu</button></div>
@@ -4232,7 +4219,7 @@ window.openTenantDetails = async function (id) {
     footer: `<button class="tb-btn tb-danger" id="td-del">Usuń najemcę</button>
              <span style="flex:1"></span>
              ${reminderPayment ? `<button class="tb-btn tb-ghost" id="td-sms-reminder">Wyślij SMS z przypomnieniem</button>` : ''}
-             ${t.contract_id ? `<button class="tb-btn tb-ghost" id="td-end-contract">Zakończ umowę</button>` : ''}
+             ${t.contract_id ? `<button class="tb-btn tb-ghost" id="td-end-contract">Zakończ najem</button>` : ''}
              <button class="tb-btn tb-ghost" id="td-edit">Edytuj dane</button>
              <button class="tb-btn tb-primary" id="td-close">Zamknij</button>`,
   });
@@ -4368,7 +4355,7 @@ async function renderContracts(root) {
       <div class="kpi-hero">
         <div class="kh-label">Aktywne umowy</div>
         <div class="kh-val">${active.length}</div>
-        <div class="kh-sub">wszystkich najemców</div>
+        <div class="kh-sub">w tym kontynuowane</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-a"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>
@@ -4415,7 +4402,7 @@ async function renderContracts(root) {
       </div>
       <div style="overflow-x:auto">
         <table class="t">
-          <thead><tr><th>Najemca</th><th>Nieruchomość</th><th>Status</th><th>Umowa do</th><th>Pozostało</th><th>Czynsz</th><th>Media</th><th>Łącznie</th><th></th></tr></thead>
+          <thead><tr><th>Najemca</th><th>Nieruchomość</th><th>Status</th><th>Dokument do</th><th>Koniec najmu</th><th>Czynsz</th><th>Media</th><th>Łącznie</th><th></th></tr></thead>
           <tbody>${
             filtered.length === 0
               ? `<tr><td colspan="9">${emptyState('Brak umów.')}</td></tr>`
@@ -4424,32 +4411,18 @@ async function renderContracts(root) {
                     const terms = contractTerms(c);
                     const total = terms.rent + terms.media_advance;
                     const days = daysTo(terms.end_date);
-                    let leftChip;
-                    if ((c.lifecycle_status || c.status) === 'ended') {
-                      leftChip = chip('chip-n', '—');
-                    } else if (c.continued_indefinitely) {
-                      leftChip = chip('chip-e', 'bezterminowo');
-                    } else if (days != null && days <= 30) {
-                      leftChip = chip('chip-a', `${days} dni`);
-                    } else if (days != null && days <= 90) {
-                      leftChip = chip('chip-c', `${days} dni`);
-                    } else if (days != null) {
-                      leftChip = chip('chip-v', `${days} dni`);
-                    } else {
-                      leftChip = chip('chip-v', 'bezterminowo');
-                    }
                     return `<tr>
               <td><div class="t-tenant">${avatar(c.tenant_name)}<span class="t-name">${escapeHtml(c.tenant_name || '—')}</span></div></td>
               <td style="font-size:12px;color:var(--t2)">${escapeHtml(c.property_name || '—')} / ${escapeHtml(c.unit_code || c.unit_name || '')}</td>
               <td>${contractStatusChip(c.lifecycle_status || c.status, terms.end_date, c.workflow_stage, c.start_date)}</td>
-              <td class="mono${!c.continued_indefinitely && days != null && days <= 30 ? '-a' : ''}">${c.continued_indefinitely ? 'bezterminowo' : fmtDate(terms.end_date)}</td>
-              <td>${leftChip}</td>
+              <td class="mono${!c.continued_indefinitely && days != null && days <= 30 ? '-a' : ''}">${fmtDate(terms.end_date)}</td>
+              <td class="mono">${c.tenancy_end_date ? fmtDate(c.tenancy_end_date) : '—'}</td>
               <td class="mono">${fmtPLN(terms.rent)} zł</td>
               <td class="mono">${fmtPLN(terms.media_advance)} zł</td>
               <td class="mono-e">${fmtPLN(total)} zł</td>
               <td><div style="display:flex;gap:4px">
                 <button class="tb-btn tb-ghost" onclick="openContractWorkflow(${c.id})" title="Obieg umowy" style="font-size:11px;height:30px;padding:0 8px">Obieg</button>
-                ${(c.lifecycle_status || c.status) === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ umowę" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}
+                ${(c.lifecycle_status || c.status) === 'active' ? `<button class="tb-btn tb-ghost" onclick="endContractFlow(${c.id})" title="Zakończ najem" style="font-size:11px;height:30px;padding:0 8px">Zakończ</button>` : ''}
                 <button class="icon-btn" onclick="openContractDocuments(${c.id})" title="Dokumenty umowy"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
                 <button class="icon-btn" onclick="editContract(${c.id})" title="Edytuj"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
                 <button class="icon-btn danger" onclick="deleteContract(${c.id})" title="Usuń"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg></button>
@@ -4565,6 +4538,10 @@ window.openContractWorkflow = async function (id) {
   dialog.root.querySelectorAll('[data-contract-stage]').forEach((button) => {
     button.onclick = async () => {
       try {
+        if (button.dataset.contractStage === 'ended') {
+          dialog.close();
+          return endContractFlow(id);
+        }
         await Api.post(`/contracts/${id}/workflow`, { stage: button.dataset.contractStage });
         toast(`Etap umowy: ${labels[button.dataset.contractStage]}`);
         dialog.close();
@@ -4602,7 +4579,7 @@ window.editContract = async function (id) {
         options: units.map((u) => ({ value: u.id, label: `${u.property_name} · ${u.name}` })),
       },
       { name: 'start_date', label: 'Od', type: 'date' },
-      { name: 'end_date', label: 'Do', type: 'date' },
+      { name: 'end_date', label: 'Koniec dokumentu', type: 'date' },
       { name: 'rent', label: 'Czynsz [PLN]', type: 'number', step: '0.01' },
       { name: 'media_advance', label: 'Zaliczka media [PLN]', type: 'number', step: '0.01' },
       { name: 'deposit', label: 'Kaucja [PLN]', type: 'number', step: '0.01' },
@@ -4614,7 +4591,7 @@ window.editContract = async function (id) {
         options: [
           { value: 'planned', label: 'Szkic / planowana' },
           { value: 'active', label: 'Aktywna' },
-          { value: 'ended', label: 'Zakończona' },
+          ...(initial.status === 'ended' ? [{ value: 'ended', label: 'Zakończona' }] : []),
         ],
       },
       { name: 'notes', label: 'Notatki', type: 'textarea', full: true },
@@ -4633,28 +4610,33 @@ window.endContractFlow = async function (id) {
   const contract = await Api.get(`/contracts/${id}`);
   const terms = contractTerms(contract);
   formModal({
-    title: `Zakończ umowę: ${contract.tenant_name || 'najemca'}`,
+    title: `Zakończ najem: ${contract.tenant_name || 'najemca'}`,
     fields: [
       {
-        name: 'end_date',
-        label: 'Data zakończenia',
+        name: 'tenancy_end_date',
+        label: 'Ostatni dzień najmu',
         type: 'date',
-        default: terms.end_date || monthEndISO(State.period),
+        required: true,
+        hint:
+          'Koniec dokumentu: ' +
+          fmtDate(terms.end_date) +
+          '. Data przyszła zachowa zajętość do końca wskazanego dnia. Wybór dzisiaj kończy najem od razu.',
+        default: contract.tenancy_end_date || todayISO(),
         full: true,
       },
       {
         name: 'set_tenant_inactive',
-        label: 'Ustaw najemcę jako historycznego',
+        label: 'Po zakończeniu przenieś najemcę do historii',
         type: 'checkbox',
-        default: true,
+        default: contract.tenancy_end_date ? !!contract.deactivate_on_end : true,
         full: true,
         hint: 'Historia płatności i dokumenty zostają w aplikacji.',
       },
     ],
-    submitLabel: 'Zakończ umowę',
+    submitLabel: 'Zakończ najem',
     onSubmit: async (b) => {
       await Api.post(`/contracts/${id}/end`, b);
-      toast('Umowa zakończona');
+      toast(b.tenancy_end_date > todayISO() ? 'Zaplanowano zakończenie najmu' : 'Najem zakończony');
       document.getElementById('modal-root').innerHTML = '';
       render();
     },
@@ -4665,20 +4647,19 @@ window.tenantTurnover = async function (unitId, contractId = null) {
   const unit = await Api.get(`/units/${unitId}`);
   const contract = contractId ? await Api.get(`/contracts/${contractId}`) : null;
   const start = todayISO();
-  const defaultPeriod = periodFromDateISO(start);
+
   const contractTermsNow = contract ? contractTerms(contract) : null;
   const currentRent = contractTermsNow ? contractTermsNow.rent : Number(unit.base_rent || 0);
   const currentMedia = contractTermsNow ? contractTermsNow.media_advance : Number(unit.base_media || 0);
   const fields = [];
   if (contract) {
     fields.push(
-      { name: 'end_previous', label: 'Zakończ obecną umowę', type: 'checkbox', default: true, full: true },
+      { name: 'end_previous', label: 'Zakończ obecny najem', type: 'checkbox', default: true, full: true },
       {
         name: 'previous_end_date',
-        label: 'Koniec starej umowy',
+        label: 'Ostatni dzień poprzedniego najmu',
         type: 'date',
-        default: monthEndISO(defaultPeriod),
-        hint: 'Dla zakładki ustaw zwykle ostatni dzień miesiąca.',
+        hint: 'Puste pole oznacza dzień przed rozpoczęciem nowego najmu.',
       },
       {
         name: 'previous_tenant_inactive',
@@ -4694,7 +4675,7 @@ window.tenantTurnover = async function (unitId, contractId = null) {
     { name: 'email', label: 'Email', type: 'email' },
     { name: 'sms_consent', label: 'Zgoda na SMS', type: 'checkbox', default: false },
     { name: 'start_date', label: 'Start nowej umowy', type: 'date', default: start },
-    { name: 'end_date', label: 'Koniec nowej umowy', type: 'date' },
+    { name: 'end_date', label: 'Koniec nowego dokumentu', type: 'date' },
     { name: 'rent', label: 'Czynsz / mies.', type: 'number', step: '0.01', default: currentRent },
     { name: 'media_advance', label: 'Media / mies.', type: 'number', step: '0.01', default: currentMedia },
     {
@@ -4712,19 +4693,11 @@ window.tenantTurnover = async function (unitId, contractId = null) {
     },
     {
       name: 'create_payment',
-      label: 'Dodaj płatność za miesiąc startowy',
+      label: 'Utwórz należność proporcjonalną od dnia rozpoczęcia najmu',
+      hint: 'Przy przyszłej dacie startu wygeneruj należność po rozpoczęciu najmu.',
       type: 'checkbox',
       default: true,
       full: true,
-    },
-    { name: 'payment_period', label: 'Okres płatności', type: 'text', default: defaultPeriod },
-    {
-      name: 'payment_multiplier',
-      label: 'Mnożnik płatności',
-      type: 'number',
-      step: '0.01',
-      default: contract ? 0.5 : 1,
-      hint: '0.5 oznacza połowę miesiąca. Jeśli stary najemca ma pełną płatność, razem wyjdzie 150%.',
     },
     { name: 'notes', label: 'Notatka do umowy', type: 'textarea', full: true },
   );
@@ -4734,12 +4707,20 @@ window.tenantTurnover = async function (unitId, contractId = null) {
     wide: true,
     submitLabel: contract ? 'Zmień najemcę' : 'Dodaj najemcę',
     onSubmit: async (b) => {
+      if (b.end_previous && b.previous_end_date && b.previous_end_date >= b.start_date)
+        throw new Error('Poprzedni najem musi zakończyć się przed rozpoczęciem nowego.');
       await Api.post('/contracts/turnover', {
         ...b,
         unit_id: unitId,
         previous_contract_id: contractId,
       });
-      toast(contract ? 'Najemca zmieniony' : 'Najemca dodany');
+      toast(
+        b.start_date > todayISO()
+          ? 'Zaplanowano najem. Należność wygeneruj po rozpoczęciu najmu.'
+          : contract
+            ? 'Najemca zmieniony'
+            : 'Najemca dodany',
+      );
       render();
     },
   });
@@ -4935,7 +4916,7 @@ async function renderReports(root) {
     <div class="chart-grid">
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">Przychody i koszty</div><div class="ch-sub">12 miesięcy · zatwierdzone wpłaty</div></div>
+          <div><div class="ch-title">Przychody i koszty</div><div class="ch-sub">12 miesięcy · zaksięgowane wpłaty</div></div>
           <div class="legend">
             <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Przychód</div>
             <div class="leg"><div class="leg-sq" style="background:#6b6ba0"></div>Koszty</div>
@@ -5108,7 +5089,7 @@ function renderOwnerStatement(report) {
     <div class="owner-statement-body">
       <div class="sum-grid sum-grid-5">
         <div class="sum-cell"><div class="sc-lbl">Ściągalność</div><div class="sc-val">${fmtPLN2(totals.collection_rate)}<span class="sc-unit">%</span></div><div class="sc-delta ${totals.collection_rate >= 95 ? 'delta-up' : 'delta-dn'}">${fmtPLN(totals.revenue)} / ${fmtPLN(totals.expected)} zł</div></div>
-        <div class="sum-cell"><div class="sc-lbl">Przychód 12 mies.</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">wpłaty zatwierdzone</div></div>
+        <div class="sum-cell"><div class="sc-lbl">Przychód 12 mies.</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">zaksięgowane wpłaty</div></div>
         <div class="sum-cell"><div class="sc-lbl">Koszty</div><div class="sc-val">${fmtPLN(totals.expenses)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">${fmtPLN2(totals.cost_ratio)}% przychodu</div></div>
         <div class="sum-cell"><div class="sc-lbl">Netto właściciela</div><div class="sc-val">${fmtPLN(totals.net)}<span class="sc-unit"> PLN</span></div><div class="sc-delta ${totals.net >= 0 ? 'delta-up' : 'delta-dn'}">po kosztach i podatku</div></div>
         <div class="sum-cell"><div class="sc-lbl">Marża netto</div><div class="sc-val">${fmtPLN2(totals.net_margin)}<span class="sc-unit">%</span></div><div class="sc-delta delta-n">wynik / przychód</div></div>
@@ -5153,7 +5134,7 @@ function renderTaxReportCard(report) {
       <div class="ch">
         <div>
           <div class="ch-title">Raport podatkowy ${report.year} r.</div>
-          <div class="ch-sub">Automatycznie z zatwierdzonych wpłat czynszu · ryczałt miesięczny</div>
+          <div class="ch-sub">Automatycznie z zaksięgowanych wpłat czynszu · ryczałt miesięczny</div>
         </div>
         ${chip('chip-a', `Dochód ${fmtPLN2(incomeTotal)} zł`)}
       </div>
@@ -5298,7 +5279,7 @@ async function renderExpenses(root) {
     <div class="gc">
       <div class="ch"><div><div class="ch-title">Obciążenia miesiąca</div><div class="ch-sub">${escapeHtml(periodLabel(State.period))} · koszty + podatek</div></div></div>
       <div class="sum-grid sum-grid-5">
-        <div class="sum-cell"><div class="sc-lbl">Przychód</div><div class="sc-val">${fmtPLN(revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">zatwierdzone wpłaty</div></div>
+        <div class="sum-cell"><div class="sc-lbl">Przychód</div><div class="sc-val">${fmtPLN(revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">zaksięgowane wpłaty</div></div>
         <div class="sum-cell"><div class="sc-lbl">Koszty</div><div class="sc-val" id="expenses-total" data-value="${total}">${fmtPLN(total)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">bez podatku</div></div>
         <div class="sum-cell"><div class="sc-lbl">Podatek</div><div class="sc-val">${fmtPLN(tax)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">wyliczony z czynszu</div></div>
         <div class="sum-cell"><div class="sc-lbl">Razem obciążenia</div><div class="sc-val" id="expenses-burden-total" data-value="${burdenTotal}">${fmtPLN(burdenTotal)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">koszty + podatek</div></div>

@@ -15,12 +15,14 @@ const {
   ownerId,
 } = require('../utils/scope');
 const {
+  finishTenancy,
   assertContractDates,
   assertUnitOpen,
   lifecycleStatus,
   syncRentalOccupancy,
 } = require('../utils/rental-lifecycle');
-const { dueDate, isValidPeriod } = require('../utils/period');
+const { generateMonthlyCharges } = require('../services/monthly-charges');
+const { todayLocalISO } = require('../utils/period');
 const { isAllowedMime, hasExpectedSignature, removeUploadedFile } = require('../utils/document-upload');
 const {
   amendmentHistory,
@@ -73,10 +75,14 @@ const ContractSchema = z.object({
   notes: z.string().nullable().optional(),
 });
 
-const EndContractSchema = z.object({
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  set_tenant_inactive: z.boolean().optional().default(true),
-});
+const endDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const EndContractSchema = z
+  .object({
+    tenancy_end_date: endDay.optional(),
+    end_date: endDay.optional(), // Legacy clients only.
+    set_tenant_inactive: z.boolean().optional().default(true),
+  })
+  .refine((data) => !!data.tenancy_end_date !== !!data.end_date);
 
 const CONTRACT_STAGES = [
   'draft',
@@ -199,7 +205,7 @@ const TurnoverSchema = z.object({
     .regex(/^\d{4}-\d{2}$/)
     .nullable()
     .optional(),
-  payment_multiplier: z.coerce.number().min(0).max(2).optional().default(1),
+  payment_multiplier: z.coerce.number().min(0).max(2).optional(),
   notes: z.string().optional().nullable(),
 });
 
@@ -222,7 +228,10 @@ function assertNoActiveConflict(contract, excludeId = null, previousTenantId = n
       .all(excludeId || 0, contract.unit_id, contract.tenant_id),
   );
   for (const other of others) {
-    // End the previous tenancy explicitly before assigning a successor.
+    if (other.tenancy_end_date && contract.start_date && other.tenancy_end_date < contract.start_date)
+      continue;
+    if (contract.tenancy_end_date && other.start_date && contract.tenancy_end_date < other.start_date)
+      continue;
     throw makeConflictError(
       other.unit_id === contract.unit_id
         ? 'active_contract_exists_for_unit'
@@ -251,28 +260,31 @@ function detachTenantFromUnit(tenantId, unitId) {
   );
 }
 
-function hasOtherActiveContract(tenantId, excludeContractId) {
-  if (!tenantId) return false;
-  return !!db
-    .prepare(
-      `
-    SELECT 1 FROM contracts
-    WHERE tenant_id = ?
-      AND status = 'active'
-      AND id != ?
-    LIMIT 1
-  `,
-    )
-    .get(tenantId, excludeContractId || 0);
-}
-
-function periodFromDate(date) {
-  return String(date || '').slice(0, 7);
+function recordEnd(contract, date, deactivate, req, turnover = false) {
+  if (contract.status !== 'active') throw makeConflictError('contract_not_active');
+  assertContractDates({ ...contract, end_date: date });
+  const scheduled = date > todayLocalISO() || (turnover && date === todayLocalISO());
+  const next = { ...contract, tenancy_end_date: date, deactivate_on_end: Number(deactivate) };
+  assertNoActiveConflict(next, contract.id, contract.tenant_id);
+  db.prepare(
+    "UPDATE contracts SET tenancy_end_date=?, deactivate_on_end=?, workflow_stage='ending' WHERE id=?",
+  ).run(date, next.deactivate_on_end, contract.id);
+  if (!scheduled) finishTenancy(db, next);
+  db.prepare(
+    `INSERT INTO contract_workflow_events(contract_id,actor_user_id,from_stage,to_stage,note)
+    VALUES(?,?,?,?,?)`,
+  ).run(
+    contract.id,
+    ownerId(req),
+    contract.workflow_stage,
+    scheduled ? 'ending' : 'ended',
+    (scheduled ? 'Zaplanowano koniec najmu: ' : 'Zakończono najem: ') + date,
+  );
+  syncRentalOccupancy(db);
 }
 
 function applyActiveContract(contract) {
-  const effective = decorateContractsWithTerms(db, [contract])[0];
-  if (lifecycleStatus(effective) !== 'active') {
+  if (lifecycleStatus(contract) !== 'active') {
     syncRentalOccupancy(db);
     return;
   }
@@ -581,12 +593,18 @@ router.post('/:id/workflow', requireContractAccess, validate(ContractWorkflowSch
       : 'planned';
   try {
     const updated = db.transaction(() => {
+      if (targetStage === 'active' && contract.tenancy_end_date) {
+        assertNoActiveConflict({ ...contract, tenancy_end_date: null }, contract.id, contract.tenant_id);
+        db.prepare('UPDATE contracts SET tenancy_end_date=NULL,deactivate_on_end=0 WHERE id=?').run(
+          contract.id,
+        );
+      }
       if (targetStatus === 'active' && contract.status !== 'active') {
         assertNoActiveConflict({ ...contract, status: 'active' }, contract.id, contract.tenant_id);
-        applyActiveContract(contract);
+        applyActiveContract({ ...contract, status: 'active' });
       } else if (targetStatus !== 'active' && contract.status === 'active') {
-        detachTenantFromUnit(contract.tenant_id, contract.unit_id);
-        syncUnitOccupancy(contract.unit_id);
+        recordEnd(contract, todayLocalISO(), false, req);
+        return contractWorkflowSnapshot(contract.id);
       }
       db.prepare(
         `UPDATE contracts
@@ -958,26 +976,7 @@ router.post('/:id/end', validate(EndContractSchema), (req, res) => {
   const tx = db.transaction(() => {
     const before = db.prepare('SELECT * FROM contracts WHERE id = ?').get(id);
     if (!before) return null;
-    assertContractDates({ ...before, end_date: req.body.end_date });
-    db.prepare("UPDATE contracts SET status = ?, workflow_stage = 'ended', end_date = ? WHERE id = ?").run(
-      'ended',
-      req.body.end_date,
-      id,
-    );
-    if ((before.workflow_stage || 'active') !== 'ended') {
-      db.prepare(
-        `INSERT INTO contract_workflow_events(contract_id, actor_user_id, from_stage, to_stage, note)
-         VALUES (?, ?, ?, 'ended', 'Zakończenie umowy')`,
-      ).run(id, ownerId(req), before.workflow_stage || 'active');
-    }
-    detachTenantFromUnit(before.tenant_id, before.unit_id);
-    if (req.body.set_tenant_inactive && !hasOtherActiveContract(before.tenant_id, id)) {
-      db.prepare('UPDATE tenants SET status = ?, current_unit_id = NULL WHERE id = ?').run(
-        'inactive',
-        before.tenant_id,
-      );
-    }
-    syncUnitOccupancy(before.unit_id);
+    recordEnd(before, req.body.tenancy_end_date || req.body.end_date, req.body.set_tenant_inactive, req);
     return db.prepare('SELECT * FROM contracts WHERE id = ?').get(id);
   });
   const ended = tx();
@@ -1003,20 +1002,12 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
       const previous = db.prepare('SELECT * FROM contracts WHERE id = ?').get(b.previous_contract_id);
       if (!previous || previous.unit_id !== b.unit_id)
         throw makeConflictError('previous_contract_not_for_unit');
-      assertContractDates({ ...previous, end_date: b.previous_end_date || b.start_date });
-      db.prepare('UPDATE contracts SET status = ?, end_date = ? WHERE id = ?').run(
-        'ended',
-        b.previous_end_date || b.start_date,
-        previous.id,
-      );
-      detachTenantFromUnit(previous.tenant_id, previous.unit_id);
-      if (b.previous_tenant_inactive && !hasOtherActiveContract(previous.tenant_id, previous.id)) {
-        db.prepare('UPDATE tenants SET status = ?, current_unit_id = NULL WHERE id = ?').run(
-          'inactive',
-          previous.tenant_id,
-        );
-      }
-      syncUnitOccupancy(previous.unit_id);
+      const start = new Date(b.start_date + 'T00:00:00Z');
+      assertContractDates(b);
+      start.setUTCDate(start.getUTCDate() - 1);
+      const last = b.previous_end_date || start.toISOString().slice(0, 10);
+      if (last >= b.start_date) throw makeConflictError('tenancy_dates_overlap');
+      recordEnd(previous, last, b.previous_tenant_inactive, req, true);
     }
 
     let tenantId = b.tenant_id || null;
@@ -1065,33 +1056,17 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
     applyActiveContract(contract);
 
     let payment = null;
-    if (b.create_payment) {
-      const period = b.payment_period || periodFromDate(b.start_date);
-      if (!isValidPeriod(period) || (contract.start_date && contract.start_date > dueDate(period, 31)))
+    if (b.create_payment && b.start_date <= todayLocalISO()) {
+      const period = b.start_date.slice(0, 7);
+      if (b.payment_period && b.payment_period !== period)
         throw Object.assign(new Error('payment_period_outside_contract'), { status: 400 });
-      const multiplier = Number.isFinite(Number(b.payment_multiplier)) ? Number(b.payment_multiplier) : 1;
-      const rent = Math.round(Number(b.rent || 0) * multiplier * 100) / 100;
-      const media = Math.round(Number(b.media_advance || 0) * multiplier * 100) / 100;
-      const inserted = db
-        .prepare(
-          `
-        INSERT OR IGNORE INTO payments
-          (owner_user_id,period,tenant_id,unit_id,due_day,due_date,rent_amount,media_amount,other_amount,late_fee_amount,late_fee_paid,late_fee_manual,total_paid,status,source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0, 'pending', 'turnover')
-      `,
-        )
-        .run(
-          ownerId(req),
-          period,
-          tenantId,
-          b.unit_id,
-          b.pay_by_day,
-          dueDate(period, b.pay_by_day),
-          rent,
-          media,
-        );
-      if (inserted.changes)
-        payment = db.prepare('SELECT * FROM payments WHERE id = ?').get(inserted.lastInsertRowid);
+      if (b.payment_multiplier != null && b.payment_multiplier !== 1)
+        throw makeConflictError('automatic_proration_required');
+      const result = generateMonthlyCharges(db, req, period, 10, false, created.lastInsertRowid);
+      if (result.created !== 1) throw makeConflictError('first_charge_requires_review');
+      payment = db
+        .prepare('SELECT * FROM payments WHERE period=? AND contract_id=?')
+        .get(period, created.lastInsertRowid);
     }
 
     return {
@@ -1108,11 +1083,12 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
   }
 });
 
-router.post('/', validate(ContractSchema), (req, res) => {
+router.post('/', validate(ContractSchema.extend({ tenancy_end_date: endDay.optional() })), (req, res) => {
   const b = req.body;
   if (!assertRefs(db, req, { tenant_id: b.tenant_id, unit_id: b.unit_id }))
     return res.status(404).json({ error: 'related_not_found' });
   const tx = db.transaction(() => {
+    if (b.tenancy_end_date && b.status !== 'ended') throw makeConflictError('use_end_action');
     assertNoActiveConflict(b);
     const tenantBefore = db.prepare('SELECT current_unit_id FROM tenants WHERE id = ?').get(b.tenant_id);
     const r = db
@@ -1133,6 +1109,12 @@ router.post('/', validate(ContractSchema), (req, res) => {
       b.status === 'planned' ? 'draft' : b.status === 'ended' ? 'ended' : 'active',
       r.lastInsertRowid,
     );
+    if (b.status === 'ended') {
+      const last = b.tenancy_end_date || b.end_date;
+      assertContractDates({ ...b, end_date: last });
+      if (!last || last > todayLocalISO()) throw makeConflictError('historical_tenancy_end_required');
+      db.prepare('UPDATE contracts SET tenancy_end_date=? WHERE id=?').run(last, r.lastInsertRowid);
+    }
     if (b.status === 'active') {
       applyActiveContract(b);
       if (tenantBefore && tenantBefore.current_unit_id !== b.unit_id) {
@@ -1174,9 +1156,23 @@ router.put('/:id', validate(ContractSchema.partial()), (req, res) => {
   const tx = db.transaction(() => {
     const before = db.prepare('SELECT * FROM contracts WHERE id = ?').get(id);
     if (!before) return null;
+    if (before.status === 'planned' && req.body.status === 'ended')
+      throw makeConflictError('contract_not_active');
+    if (before.status === 'ended' && req.body.status && req.body.status !== 'ended')
+      throw makeConflictError('ended_contract_is_historical');
+    if (before.status === 'active' && req.body.status === 'ended') {
+      if (!req.body.end_date && before.start_date > todayLocalISO()) {
+        // Explicit cancellation of a future tenancy, with no billable days.
+        db.prepare(
+          "UPDATE contracts SET status='ended',workflow_stage='ended',tenancy_end_date=? WHERE id=?",
+        ).run(todayLocalISO(), id);
+      } else recordEnd(before, req.body.end_date || todayLocalISO(), false, req);
+      return db.prepare('SELECT * FROM contracts WHERE id=?').get(id);
+    }
     const next = { ...before };
     for (const field of fields) next[field] = req.body[field] === '' ? null : req.body[field];
 
+    if (next.tenancy_end_date) assertContractDates({ ...next, end_date: next.tenancy_end_date });
     assertNoActiveConflict(next, id, before.tenant_id);
     const nextTenantBefore = db
       .prepare('SELECT current_unit_id FROM tenants WHERE id = ?')
@@ -1189,7 +1185,13 @@ router.put('/:id', validate(ContractSchema.partial()), (req, res) => {
     const movedUnit = before.unit_id !== next.unit_id;
     const stoppedBeingActive = before.status === 'active' && next.status !== 'active';
 
-    if (before.status === 'active' && (movedTenant || movedUnit || stoppedBeingActive)) {
+    if (
+      before.status === 'active' &&
+      (movedTenant ||
+        movedUnit ||
+        stoppedBeingActive ||
+        (lifecycleStatus(before) === 'active' && lifecycleStatus(next) === 'planned'))
+    ) {
       detachTenantFromUnit(before.tenant_id, before.unit_id);
       syncUnitOccupancy(before.unit_id);
     }
@@ -1199,11 +1201,8 @@ router.put('/:id', validate(ContractSchema.partial()), (req, res) => {
       if (nextTenantBefore && nextTenantBefore.current_unit_id !== next.unit_id) {
         syncUnitOccupancy(nextTenantBefore.current_unit_id);
       }
-    } else {
-      detachTenantFromUnit(next.tenant_id, next.unit_id);
-      syncUnitOccupancy(next.unit_id);
     }
-    if (fields.includes('status')) {
+    if (fields.includes('status') && before.status !== next.status) {
       const workflowStage =
         next.status === 'planned' ? 'draft' : next.status === 'ended' ? 'ended' : 'active';
       db.prepare('UPDATE contracts SET workflow_stage = ? WHERE id = ?').run(workflowStage, id);

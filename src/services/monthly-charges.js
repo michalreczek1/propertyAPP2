@@ -3,7 +3,14 @@ const { assertContractDates } = require('../utils/rental-lifecycle');
 const { dueDate } = require('../utils/period');
 const { ownerId } = require('../utils/scope');
 const { effectiveContractsForPeriod } = require('../utils/contract-amendments');
-function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = false) {
+function generateMonthlyCharges(
+  db,
+  req,
+  period,
+  fallbackDueDay = 10,
+  preview = false,
+  onlyContractId = null,
+) {
   const monthEnd = dueDate(period, 31);
   const scoped = req.user && req.user.id && req.user.role !== 'admin';
   const uid = ownerId(req);
@@ -12,7 +19,7 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
       .prepare(
         `
       SELECT * FROM contracts
-      WHERE status IN ('active', 'ended')
+      WHERE (? IS NULL OR id = ?) AND status IN ('active', 'ended')
         AND (status = 'ended' OR tenant_id IN (SELECT id FROM tenants WHERE status = 'active'))
         AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE u.archived_at IS NULL AND p.archived_at IS NULL)
         AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
@@ -20,7 +27,7 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
       ORDER BY unit_id
     `,
       )
-      .all(monthEnd, ...(scoped ? [uid] : []));
+      .all(onlyContractId, onlyContractId, monthEnd, ...(scoped ? [uid] : []));
     const invalidContracts = [];
     const contracts = effectiveContractsForPeriod(db, contractRows, period).filter((c) => {
       try {
@@ -83,14 +90,26 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
       const existing = row.contract_id
         ? db
             .prepare(
-              'SELECT id FROM payments WHERE period = ? AND (contract_id = ? OR (contract_id IS NULL AND unit_id = ? AND tenant_id = ?))',
+              'SELECT id, rent_amount, media_amount FROM payments WHERE period = ? AND (contract_id = ? OR (contract_id IS NULL AND unit_id = ? AND tenant_id = ?))',
             )
             .get(period, row.contract_id, row.unit_id, row.tenant_id)
         : db
-            .prepare('SELECT id FROM payments WHERE period = ? AND unit_id = ? AND tenant_id = ?')
+            .prepare(
+              'SELECT id, rent_amount, media_amount FROM payments WHERE period = ? AND unit_id = ? AND tenant_id = ?',
+            )
             .get(period, row.unit_id, row.tenant_id);
       items.push({
         ...data,
+        ...(existing
+          ? {
+              rent_amount: existing.rent_amount,
+              media_amount: existing.media_amount,
+              calculated_rent: data.rent_amount,
+              calculated_media: data.media_amount,
+              amount_mismatch:
+                existing.rent_amount !== data.rent_amount || existing.media_amount !== data.media_amount,
+            }
+          : {}),
         tenant_name: db.prepare('SELECT name FROM tenants WHERE id = ?').get(row.tenant_id)?.name,
         start_date: row.start_date,
         end_date: row.end_date,

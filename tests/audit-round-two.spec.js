@@ -71,7 +71,7 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
   const ended = await fixture(request, 'ended');
   const manual = await fixture(request, 'manual');
   try {
-    const contract = await future.contract({ start_date: '2027-01-15', end_date: '2027-01-31', rent: 3100 });
+    const contract = await future.contract({ start_date: '2097-01-15', end_date: '2097-01-31', rent: 3100 });
     await ended.contract({ start_date: '2026-11-01', end_date: '2026-11-30', status: 'ended' });
     await request.put('/api/tenants/' + manual.tenant.id, { data: { current_unit_id: manual.unit.id } });
     const units = await (await request.get('/api/units')).json();
@@ -86,18 +86,18 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
     expect(december.created).toBe(0);
     expect(december.manual_decisions.some((row) => row.tenant_id === manual.tenant.id)).toBeTruthy();
     const january = await (
-      await request.post('/api/payments/generate-month', { data: { period: '2027-01' } })
+      await request.post('/api/payments/generate-month', { data: { period: '2097-01' } })
     ).json();
     expect(january.items.filter((p) => p.unit_id === future.unit.id)).toHaveLength(1);
     expect(january.items.find((p) => p.unit_id === future.unit.id).rent_amount).toBe(1700);
     const february = await (
-      await request.post('/api/payments/generate-month', { data: { period: '2027-02' } })
+      await request.post('/api/payments/generate-month', { data: { period: '2097-02' } })
     ).json();
     expect(february.items.find((p) => p.unit_id === future.unit.id).rent_amount).toBe(3100);
     expect(february.items.some((p) => p.unit_id === ended.unit.id)).toBeFalsy();
     for (const dates of [
-      { start_date: '2027-01-15', end_date: '2027-01-14' },
-      { start_date: '2027-02-30' },
+      { start_date: '2097-01-15', end_date: '2097-01-14' },
+      { start_date: '2097-02-30' },
     ]) {
       expect(
         (
@@ -108,11 +108,11 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
       ).toBe(400);
     }
     expect(
-      (await request.put('/api/contracts/' + contract.id, { data: { end_date: '2027-01-14' } })).status(),
+      (await request.put('/api/contracts/' + contract.id, { data: { end_date: '2097-01-14' } })).status(),
     ).toBe(400);
     expect(
       (
-        await request.post('/api/contracts/' + contract.id + '/end', { data: { end_date: '2027-01-14' } })
+        await request.post('/api/contracts/' + contract.id + '/end', { data: { end_date: '2097-01-14' } })
       ).status(),
     ).toBe(400);
     const tenantCount = (await (await request.get('/api/tenants')).json()).length;
@@ -122,8 +122,8 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
           data: {
             unit_id: manual.unit.id,
             tenant_name: '__invalid_turnover',
-            start_date: '2027-01-15',
-            end_date: '2027-01-14',
+            start_date: '2097-01-15',
+            end_date: '2097-01-14',
           },
         })
       ).status(),
@@ -133,7 +133,7 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
     await expect(page.locator('tbody tr').filter({ hasText: future.name })).toContainText('Zaplanowana');
     await expect(page.locator('tbody tr').filter({ hasText: ended.name })).toContainText('Zakończona');
     await page.goto('/#platnosci');
-    await page.getByRole('button', { name: 'Generuj miesiąc', exact: true }).click();
+    await page.getByRole('button', { name: 'Generuj należności', exact: true }).click();
     await expect(page.getByText(/do ręcznej decyzji \(nie zostaną naliczone\)/)).toBeVisible();
   } finally {
     await future.cleanup();
@@ -184,7 +184,7 @@ for (const width of [1440, 390]) {
       expect((await request.get('/api/contracts/' + contract.id)).ok()).toBeTruthy();
       expect((await request.get('/api/documents/' + document.id + '/download')).ok()).toBeTruthy();
       const generated = await (
-        await request.post('/api/payments/generate-month', { data: { period: '2027-01' } })
+        await request.post('/api/payments/generate-month', { data: { period: '2097-01' } })
       ).json();
       expect(generated.items.some((row) => row.unit_id === first.unit.id)).toBeFalsy();
       expect(
@@ -260,3 +260,116 @@ for (const width of [1440, 390]) {
     }
   });
 }
+
+test('contract edits, historical occupancy and future turnover keep separate document and tenancy dates', async ({
+  request,
+  page,
+}, testInfo) => {
+  const f = await fixture(request, 'dates');
+  let successor;
+  try {
+    const c = await f.contract({ start_date: '2021-01-01', end_date: '2021-12-31', rent: 1200 });
+    const getUnit = async (period) =>
+      (await (await request.get('/api/dashboard' + (period ? '?period=' + period : ''))).json()).units.find(
+        (u) => u.id === f.unit.id,
+      );
+    expect((await getUnit('2020-12')).tenant_id).toBeNull();
+    expect((await getUnit()).monthly).toBe(1200);
+    const url = '/api/contracts/' + c.id;
+    expect(
+      (await request.put(url, { data: { start_date: '2098-01-01', end_date: null } })).ok(),
+    ).toBeTruthy();
+    expect((await getUnit()).tenant_id).toBeNull();
+    expect(
+      (await request.put(url, { data: { start_date: '2021-01-01', end_date: '2021-12-31' } })).ok(),
+    ).toBeTruthy();
+    const data = {
+      unit_id: f.unit.id,
+      previous_contract_id: c.id,
+      end_previous: true,
+      tenant_name: 'Nowy najemca',
+      start_date: '2098-01-01',
+      rent: 1500,
+      create_payment: true,
+    };
+    expect(
+      (
+        await request.post('/api/contracts/turnover', {
+          data: { ...data, previous_end_date: data.start_date },
+        })
+      ).status(),
+    ).toBe(409);
+    const response = await request.post('/api/contracts/turnover', { data });
+    expect(response.status()).toBe(201);
+    const result = await response.json();
+    successor = result.tenant.id;
+    f.contracts.push(result.contract.id);
+    expect(result.payment).toBeNull();
+    expect((await getUnit()).tenant_id).toBe(f.tenant.id);
+    expect((await getUnit('2098-01')).tenant_id).toBe(successor);
+    expect(await (await request.get(url)).json()).toMatchObject({
+      status: 'active',
+      end_date: '2021-12-31',
+      tenancy_end_date: '2097-12-31',
+    });
+    await page.goto('/#umowy');
+    const row = page.locator('tbody tr').filter({ has: page.getByText(f.name, { exact: true }) });
+    await expect(row).toContainText('31.12.2097');
+    await expect(row).toContainText('31.12.2021');
+    await row.getByTitle('Zakończ najem').click();
+    await expect(page.locator('#m-form [name=tenancy_end_date]')).toHaveValue('2097-12-31');
+    await page.screenshot({ path: testInfo.outputPath('scheduled-end.png') });
+    await page.locator('#m-form [name=tenancy_end_date]').fill('2097-12-30');
+    await page.locator('#m-submit').click();
+    await expect(row).toContainText('30.12.2097');
+    await expect(row).toContainText('31.12.2021');
+  } finally {
+    await f.cleanup();
+    if (successor) await request.delete('/api/tenants/' + successor);
+  }
+});
+
+test('first charge matches the generator and shows the actual saved amount after edits', async ({
+  request,
+}) => {
+  const f = await fixture(request, 'charge');
+  let successor, payment;
+  try {
+    const c = await f.contract({ start_date: '2024-01-01', end_date: '2024-12-31' });
+    const data = {
+      unit_id: f.unit.id,
+      previous_contract_id: c.id,
+      end_previous: true,
+      tenant_name: 'Nowy najemca',
+      start_date: '2025-01-16',
+      rent: 3100,
+      media_advance: 310,
+      create_payment: true,
+    };
+    const result = await (await request.post('/api/contracts/turnover', { data })).json();
+    successor = result.tenant.id;
+    f.contracts.push(result.contract.id);
+    payment = result.payment;
+    expect(payment).toMatchObject({ contract_id: result.contract.id, rent_amount: 1600, media_amount: 160 });
+    const preview = async () =>
+      (
+        await (await request.post('/api/payments/preview-month', { data: { period: '2025-01' } })).json()
+      ).items.filter((i) => i.unit_id === f.unit.id);
+    const rows = await preview();
+    expect(rows).toHaveLength(2);
+    expect(rows.find((i) => i.contract_id === c.id).end_date).toBe('2025-01-15');
+    expect(rows.find((i) => i.exists)).toMatchObject({ amount_mismatch: false, rent_amount: 1600 });
+    expect(
+      (await request.put('/api/contracts/' + result.contract.id, { data: { rent: 6200 } })).ok(),
+    ).toBeTruthy();
+    expect((await preview()).find((i) => i.exists)).toMatchObject({
+      amount_mismatch: true,
+      rent_amount: 1600,
+      calculated_rent: 3200,
+    });
+  } finally {
+    if (payment) purgeTestPayment(payment.id);
+    await f.cleanup();
+    if (successor) await request.delete('/api/tenants/' + successor);
+  }
+});

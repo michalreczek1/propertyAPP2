@@ -1059,6 +1059,15 @@ applyMigration('2026-12-10-019-rental-archives-report-versions', () => {
   }
 });
 
+applyMigration('2026-12-11-020-tenancy-end', () => {
+  db.exec(`
+    ALTER TABLE contracts ADD COLUMN tenancy_end_date TEXT;
+    ALTER TABLE contracts ADD COLUMN deactivate_on_end INTEGER NOT NULL DEFAULT 0;
+    -- The prior field is the only known boundary for already closed records.
+    UPDATE contracts SET tenancy_end_date=end_date WHERE status='ended';
+  `);
+});
+
 console.log('✓ Schemat bazy gotowy:', db.name);
 console.log(
   '  Tabele:',
