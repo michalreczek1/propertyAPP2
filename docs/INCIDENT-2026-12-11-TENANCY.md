@@ -37,3 +37,16 @@ Naprawa przywraca wyłącznie utracone, jednoznaczne przypisania najemców do ty
 - Po wdrożeniu wymagane sprawdzenie rzeczywistego API produkcji: przypisania zgodne z kopią, 7 zajętych lokali, 5 kontynuowanych bezterminowo umów, brak duplikatów bieżącego miesiąca i zgodność całej historii finansowej oraz raportów.
 
 Końcowa kontrola rzeczywistego API wykryła dodatkowo 9 utraconych powiązań dawnych najemców. Narzędzie odtwarzania rozszerzono i przetestowano również dla nieaktywnych osób: zachowuje ich status i nie oznacza lokalu jako zajętego. Weryfikacja obejmuje porównanie wszystkich historycznych powiązań z kopią, nie tylko bieżących siedmiu najemców.
+
+## Wynik końcowej kontroli produkcji
+
+Po odtworzeniu 5 bieżących i 9 historycznych powiązań oraz wdrożeniu `b2f7253` wykonano 20 uwierzytelnionych żądań rzeczywistego produkcyjnego API. Klucz sesji, token i rekordy pozostały na serwerze. Wynik:
+
+- 7 aktywnych najemców przypisanych do dokładnie tych samych pokoi co przed wdrożeniami; obłożenie 7/7.
+- 5 umów po nominalnej dacie końca kontynuowanych bezterminowo.
+- Wszystkie powiązania nieaktywnych najemców zgodne z kopią; ich status nie został zmieniony.
+- 7 istniejących należności bieżącego miesiąca, zero duplikatów; 7 pozycji w podglądzie następnego miesiąca (bez ich zapisywania).
+- Pełna niezmienność sprawdzanych tabel umów, finansów, raportów i ustawień podczas odtwarzania i kontroli.
+- 2 zamknięte raporty nadal zgodne z finansami. Kontrola integralności `ok`, zero naruszeń kluczy obcych.
+
+Nie wyzerowano rzeczywistych sald, nie zatwierdzono automatycznie pozostałych miesięcy i nie dopisano wpłat. Historyczne rozbieżności opisane powyżej nie zostały zamienione w fikcyjne wpływy.
