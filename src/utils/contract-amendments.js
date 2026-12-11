@@ -96,16 +96,25 @@ function decorateContractsWithTerms(db, contracts, { asOf } = {}) {
       (terms, amendment) => applyAmendment(terms, amendment),
       base,
     );
+    // An explicit termination wins over an earlier signed extension.
+    if (contract.status === 'ended') {
+      current.end_date = contract.end_date || null;
+      projected.end_date = contract.end_date || null;
+    }
     return {
       ...contract,
       lifecycle_status:
         contract.status === 'active'
           ? contract.start_date && contract.start_date > effectiveOn
             ? 'planned'
-            : current.end_date && current.end_date < effectiveOn
-              ? 'ended'
-              : 'active'
+            : 'active'
           : contract.status,
+      continued_indefinitely:
+        contract.status === 'active' &&
+        (!contract.start_date || contract.start_date <= effectiveOn) &&
+        !!current.end_date &&
+        current.end_date < effectiveOn,
+      tenancy_end_date: contract.status === 'active' ? null : current.end_date,
       base_terms: base,
       current_terms: current,
       projected_terms: projected,
@@ -127,7 +136,7 @@ function effectiveContractsForPeriod(db, contracts, period) {
     const terms = contract.current_terms;
     return (
       (!contract.start_date || String(contract.start_date) <= monthEnd) &&
-      (!terms.end_date || String(terms.end_date) >= monthStart)
+      (contract.status === 'active' || !terms.end_date || String(terms.end_date) >= monthStart)
     );
   });
 }

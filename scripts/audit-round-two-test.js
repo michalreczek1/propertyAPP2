@@ -85,8 +85,13 @@ try {
   assert.equal(db.prepare('SELECT status FROM units WHERE id = 1').get().status, 'rented');
   assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id = 1').get().current_unit_id, 1);
   syncRentalOccupancy(db, '2027-02-01');
+  assert.equal(db.prepare('SELECT status FROM units WHERE id = 1').get().status, 'rented');
+  assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id = 1').get().current_unit_id, 1);
+  db.exec(
+    "UPDATE contracts SET status='ended' WHERE id=1; UPDATE tenants SET current_unit_id=NULL WHERE id=1",
+  );
+  syncRentalOccupancy(db, '2027-02-02');
   assert.equal(db.prepare('SELECT status FROM units WHERE id = 1').get().status, 'vacant');
-  assert.equal(db.prepare('SELECT current_unit_id FROM tenants WHERE id = 1').get().current_unit_id, null);
   assert.throws(
     () => assertContractDates({ start_date: '2027-01-15', end_date: '2027-01-14' }),
     /end_before_start/,

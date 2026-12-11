@@ -613,12 +613,12 @@ test('expired date uses one contract status across tenants, contracts and term p
     await page.goto('/#najemcy');
     await page.locator('#ten-q').fill(fixture.name);
     const tenantRow = page.locator('.tenant-row:not(.tenant-row-head)').filter({ hasText: fixture.name });
-    await expect(tenantRow).toContainText('Zakończona');
+    await expect(tenantRow).toContainText('Na czas nieokreślony');
     await expect(tenantRow).not.toContainText('Wygasła');
     await expect(page.getByText('Terminy umów')).toBeVisible();
     const termPanelRow = page.locator('.cl-item').filter({ hasText: fixture.name });
-    await expect(termPanelRow).toContainText('Zakończona');
-    await expect(termPanelRow).toContainText('dni po terminie');
+    await expect(termPanelRow).toContainText('Na czas nieokreślony');
+    await expect(termPanelRow).toContainText('Termin dokumentu:');
     const termRowBox = await termPanelRow.boundingBox();
     const termChipBox = await termPanelRow.locator('.chip').boundingBox();
     expect(termRowBox).not.toBeNull();
@@ -627,9 +627,9 @@ test('expired date uses one contract status across tenants, contracts and term p
 
     await page.goto('/#umowy');
     const contractRow = page.locator('tbody tr').filter({ hasText: fixture.name }).first();
-    await expect(contractRow).toContainText('Zakończona');
+    await expect(contractRow).toContainText('Na czas nieokreślony');
     await expect(contractRow).not.toContainText('Aktywna');
-    await expect(page.locator('[data-cs="past"]')).toHaveText('Po terminie');
+    await expect(page.locator('[data-cs="past"]')).toHaveText('Na czas nieokreślony');
   } finally {
     if (contractId) await request.delete(`/api/contracts/${contractId}`).catch(() => {});
     await cleanupPaymentFixture(request, fixture);

@@ -349,13 +349,13 @@ function contractStatusState(status, endDate, workflowStage, startDate) {
   if (status !== 'active') return { cls: 'chip-n', label: status || '—', days: null };
   if (workflowStage === 'ending') return { cls: 'chip-a', label: 'Wygaszanie', days: null };
   const days = endDate ? Math.ceil((new Date(endDate) - Date.now()) / 86400000) : null;
-  if (days != null && days < 0) return { cls: 'chip-r', label: 'Po terminie', days };
+  if (endDate && endDate < todayISO()) return { cls: 'chip-e', label: 'Na czas nieokreślony', days: null };
   if (days != null && days <= 30) return { cls: 'chip-a', label: 'Wygasa', days };
   return { cls: 'chip-e', label: 'Aktywna', days };
 }
 function contractStatusChip(status, endDate, workflowStage, startDate) {
   const state = contractStatusState(status, endDate, workflowStage, startDate);
-  return chip(state.cls, state.label, state.label === 'Aktywna');
+  return chip(state.cls, state.label, ['Aktywna', 'Na czas nieokreślony'].includes(state.label));
 }
 function amendmentStatusChip(amendment) {
   if (amendment.status === 'cancelled') return chip('chip-n', 'Anulowany');
@@ -3512,10 +3512,11 @@ async function renderTenants(root) {
                 t.contract_workflow_stage,
                 t.contract_start,
               );
-              const iconCls = days < 0 ? 'rose' : days <= 30 ? 'amber' : 'emerald';
+              const continued = status.label === 'Na czas nieokreślony';
+              const iconCls = continued ? 'emerald' : days < 0 ? 'rose' : days <= 30 ? 'amber' : 'emerald';
               return `<div class="cl-item" onclick="openTenantDetails(${t.id})">
               <div class="cl-icon" style="background:var(--${iconCls}-l);color:var(--${iconCls})"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
-              <div class="cl-copy"><div class="cl-name">${escapeHtml(t.name)}</div><div class="cl-meta">${fmtDate(t.contract_end)} · ${days < 0 ? `${-days} dni po terminie` : `${days} dni`}</div></div>
+              <div class="cl-copy"><div class="cl-name">${escapeHtml(t.name)}</div><div class="cl-meta">${continued ? `Termin dokumentu: ${fmtDate(t.contract_end)}` : `${fmtDate(t.contract_end)} · ${days < 0 ? `${-days} dni po terminie` : `${days} dni`}`}</div></div>
               ${chip(status.cls, status.label, status.label === 'Aktywna')}
             </div>`;
             })
@@ -3572,7 +3573,12 @@ function tenantRow(t, payments) {
     : null;
   const isWarn = contractState && ['Wygasa', 'Po terminie'].includes(contractState.label);
   const pctColor = pct >= 90 ? 'emerald' : pct >= 70 ? 'amber' : 'rose';
-  const endStr = t.contract_end ? fmtDate(t.contract_end) + (isWarn ? ' ⚠' : '') : '—';
+  const endStr =
+    contractState?.label === 'Na czas nieokreślony'
+      ? 'bezterminowo'
+      : t.contract_end
+        ? fmtDate(t.contract_end) + (isWarn ? ' ⚠' : '')
+        : '—';
   return `
     <div class="tenant-row${isWarn ? ' tenant-row-warn' : ''}" onclick="openTenantDetails(${t.id})">
       <div>${(() => {
@@ -4399,7 +4405,7 @@ async function renderContracts(root) {
             ['active', 'Aktywne'],
             ['planned', 'Zaplanowane / szkice'],
             ['ending30', 'Wygasające'],
-            ['past', 'Po terminie'],
+            ['past', 'Na czas nieokreślony'],
             ['safe', 'Bezpieczne'],
             ['ended', 'Zakończone'],
           ]
@@ -4421,8 +4427,8 @@ async function renderContracts(root) {
                     let leftChip;
                     if ((c.lifecycle_status || c.status) === 'ended') {
                       leftChip = chip('chip-n', '—');
-                    } else if (days != null && days < 0) {
-                      leftChip = chip('chip-r', `+${-days}d po`);
+                    } else if (c.continued_indefinitely) {
+                      leftChip = chip('chip-e', 'bezterminowo');
                     } else if (days != null && days <= 30) {
                       leftChip = chip('chip-a', `${days} dni`);
                     } else if (days != null && days <= 90) {
@@ -4436,7 +4442,7 @@ async function renderContracts(root) {
               <td><div class="t-tenant">${avatar(c.tenant_name)}<span class="t-name">${escapeHtml(c.tenant_name || '—')}</span></div></td>
               <td style="font-size:12px;color:var(--t2)">${escapeHtml(c.property_name || '—')} / ${escapeHtml(c.unit_code || c.unit_name || '')}</td>
               <td>${contractStatusChip(c.lifecycle_status || c.status, terms.end_date, c.workflow_stage, c.start_date)}</td>
-              <td class="mono${days != null && days <= 30 ? '-a' : ''}">${fmtDate(terms.end_date)}</td>
+              <td class="mono${!c.continued_indefinitely && days != null && days <= 30 ? '-a' : ''}">${c.continued_indefinitely ? 'bezterminowo' : fmtDate(terms.end_date)}</td>
               <td>${leftChip}</td>
               <td class="mono">${fmtPLN(terms.rent)} zł</td>
               <td class="mono">${fmtPLN(terms.media_advance)} zł</td>

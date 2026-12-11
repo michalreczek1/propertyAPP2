@@ -31,11 +31,12 @@
     "format:check": "prettier --check .",
     "format": "prettier --write .",
     "test:coverage": "c8 --all --reporter=text --reporter=lcov node scripts/smoke-test.js",
-    "test:ci": "npm run lint && npm run smoke && npm run test:auth && npm run test:rental-model && npm run test:seed-safety && npm run test:finance && npm run test:payment-history && npm run test:audit-round-two && npm run test:development && npm run test:ui",
+    "test:ci": "npm run lint && npm run smoke && npm run test:auth && npm run test:rental-model && npm run test:seed-safety && npm run test:finance && npm run test:payment-history && npm run test:audit-round-two && npm run test:development && npm run test:tenancy-continuation && npm run test:ui",
     "deploy:proxmox": "powershell -ExecutionPolicy Bypass -File scripts/deploy-proxmox.ps1",
     "migrate:prod": "npm run migrate",
     "setup": "npm run migrate && npm run seed",
-    "setup:dev": "npm run migrate && npm run seed"
+    "setup:dev": "npm run migrate && npm run seed",
+    "test:tenancy-continuation": "node scripts/tenancy-continuation-test.js"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",

@@ -72,7 +72,7 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
   const manual = await fixture(request, 'manual');
   try {
     const contract = await future.contract({ start_date: '2027-01-15', end_date: '2027-01-31', rent: 3100 });
-    await ended.contract({ start_date: '2026-11-01', end_date: '2026-11-30' });
+    await ended.contract({ start_date: '2026-11-01', end_date: '2026-11-30', status: 'ended' });
     await request.put('/api/tenants/' + manual.tenant.id, { data: { current_unit_id: manual.unit.id } });
     const units = await (await request.get('/api/units')).json();
     expect(units.find((u) => u.id === future.unit.id).status).toBe('vacant');
@@ -93,9 +93,8 @@ test('dates govern occupancy and all charge generation; uncontracted rows requir
     const february = await (
       await request.post('/api/payments/generate-month', { data: { period: '2027-02' } })
     ).json();
-    expect(
-      february.items.some((p) => p.unit_id === future.unit.id || p.unit_id === ended.unit.id),
-    ).toBeFalsy();
+    expect(february.items.find((p) => p.unit_id === future.unit.id).rent_amount).toBe(3100);
+    expect(february.items.some((p) => p.unit_id === ended.unit.id)).toBeFalsy();
     for (const dates of [
       { start_date: '2027-01-15', end_date: '2027-01-14' },
       { start_date: '2027-02-30' },

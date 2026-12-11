@@ -13,6 +13,7 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
         `
       SELECT * FROM contracts
       WHERE status IN ('active', 'ended')
+        AND (status = 'ended' OR tenant_id IN (SELECT id FROM tenants WHERE status = 'active'))
         AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE u.archived_at IS NULL AND p.archived_at IS NULL)
         AND (start_date IS NULL OR DATE(start_date) <= DATE(?))
         ${scoped ? 'AND unit_id IN (SELECT u.id FROM units u JOIN properties p ON p.id = u.property_id WHERE p.owner_user_id = ?)' : ''}
@@ -112,7 +113,7 @@ function generateMonthlyCharges(db, req, period, fallbackDueDay = 10, preview = 
     for (const c of contracts) {
       const terms = c.current_terms;
       const start = c.start_date && c.start_date > period + '-01' ? c.start_date : period + '-01';
-      const end = terms.end_date && terms.end_date < monthEnd ? terms.end_date : monthEnd;
+      const end = c.tenancy_end_date && c.tenancy_end_date < monthEnd ? c.tenancy_end_date : monthEnd;
       const days = Number(monthEnd.slice(-2));
       const ratio = (Number(end.slice(-2)) - Number(start.slice(-2)) + 1) / days;
       insertPayment(

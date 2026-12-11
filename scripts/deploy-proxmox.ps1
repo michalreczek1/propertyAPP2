@@ -69,6 +69,7 @@ if (-not $SkipTests) {
   Run "npm run test:payment-history" { & npm run test:payment-history }
   Run "npm run test:audit-round-two" { & npm run test:audit-round-two }
   Run "npm run test:development" { & npm run test:development }
+  Run "npm run test:tenancy-continuation" { & npm run test:tenancy-continuation }
   Run "npm run test:ui" { & npm run test:ui }
 }
 
@@ -238,7 +239,7 @@ echo "App backup: `$APP_BACKUP_DIR/app.tar"
 "@
 
 $localRemoteScript = Join-Path $env:TEMP "propertyapp-deploy-$commit-$timestamp.sh"
-[System.IO.File]::WriteAllText($localRemoteScript, $remoteScriptContent, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText($localRemoteScript, $remoteScriptContent.Replace("`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
 Run "scp deployment script" { & scp $localRemoteScript "${SshHost}:$remoteScript" }
 
 Run "run deployment on Proxmox" { & ssh $SshHost "bash $remoteScript" }

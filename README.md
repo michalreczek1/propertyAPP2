@@ -85,8 +85,11 @@ retain the contract ID. Contract turnover has a preview with separate, daily pro
 charges. Whole-account erasure remains an explicit administrator operation.
 
 Generation never falls back to unit defaults without a matching contract. Uncontracted
-assignments are listed for manual review. Contract dates govern occupancy and charging;
+assignments are listed for manual review. Start dates govern the start of occupancy and charging;
 future signed contracts do not occupy units early, and invalid date ranges are rejected.
+A nominal contract end date never ends an assigned tenancy: an active tenancy continues
+indefinitely until the manager explicitly ends it. Original document dates and signed terms
+remain in history. Calendar reconciliation never detaches a tenant or reactivates an inactive one.
 Properties and units with history must be archived rather than deleted. Their contracts,
 receipts, reports and documents remain linked; archived units are excluded from new charges.
 

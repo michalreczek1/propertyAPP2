@@ -98,7 +98,7 @@ module.exports = async function checkOnboarding(base, adminCookie) {
         await expect(wizard.locator('h2')).toContainText('Krok 5');
         await page.reload();
         await expect(wizard.locator('h2')).toContainText('Krok 5');
-        await page.getByLabel('Pierwszy miesiąc rozliczenia', { exact: true }).fill('2026-12');
+        await page.getByLabel('Pierwszy miesiąc rozliczenia', { exact: true }).fill('2099-12');
         await page.locator('#onboarding-next').click();
         await expect(wizard.locator('h2')).toContainText('Konfiguracja zapisana');
         const saved = await status();
@@ -109,7 +109,7 @@ module.exports = async function checkOnboarding(base, adminCookie) {
           contracts: 1,
           payments: 1,
         });
-        const payments = await (await context.request.get(`${base}/api/payments?period=2026-12`)).json();
+        const payments = await (await context.request.get(`${base}/api/payments?period=2099-12`)).json();
         expect(payments[0]).toMatchObject({
           status: 'pending',
           rent_amount: 1500,
@@ -144,7 +144,7 @@ module.exports = async function checkOnboarding(base, adminCookie) {
         await page.getByRole('button', { name: 'Kreator konfiguracji', exact: true }).click();
         await expect(wizard.locator('h2')).toContainText('Konfiguracja zapisana');
         await page.locator('#onboarding-back').click();
-        await page.getByLabel('Pierwszy miesiąc rozliczenia', { exact: true }).fill('2026-12');
+        await page.getByLabel('Pierwszy miesiąc rozliczenia', { exact: true }).fill('2099-12');
         await page.locator('#onboarding-next').click();
         await expect(wizard.locator('h2')).toContainText('Konfiguracja zapisana');
         expect((await status()).counts.payments).toBe(1);

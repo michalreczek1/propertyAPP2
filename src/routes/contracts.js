@@ -222,16 +222,12 @@ function assertNoActiveConflict(contract, excludeId = null, previousTenantId = n
       .all(excludeId || 0, contract.unit_id, contract.tenant_id),
   );
   for (const other of others) {
-    const end = other.projected_terms.end_date || '9999-12-31';
-    if (
-      (contract.start_date || '0000-01-01') <= end &&
-      (other.start_date || '0000-01-01') <= (contract.end_date || '9999-12-31')
-    )
-      throw makeConflictError(
-        other.unit_id === contract.unit_id
-          ? 'active_contract_exists_for_unit'
-          : 'active_contract_exists_for_tenant',
-      );
+    // End the previous tenancy explicitly before assigning a successor.
+    throw makeConflictError(
+      other.unit_id === contract.unit_id
+        ? 'active_contract_exists_for_unit'
+        : 'active_contract_exists_for_tenant',
+    );
   }
   if (lifecycleStatus(contract) === 'active') {
     const tenant = db
@@ -1071,11 +1067,7 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
     let payment = null;
     if (b.create_payment) {
       const period = b.payment_period || periodFromDate(b.start_date);
-      if (
-        !isValidPeriod(period) ||
-        (contract.start_date && contract.start_date > dueDate(period, 31)) ||
-        (contract.end_date && contract.end_date < period + '-01')
-      )
+      if (!isValidPeriod(period) || (contract.start_date && contract.start_date > dueDate(period, 31)))
         throw Object.assign(new Error('payment_period_outside_contract'), { status: 400 });
       const multiplier = Number.isFinite(Number(b.payment_multiplier)) ? Number(b.payment_multiplier) : 1;
       const rent = Math.round(Number(b.rent || 0) * multiplier * 100) / 100;

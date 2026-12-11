@@ -19,9 +19,9 @@ function assertContractDates(contract) {
 }
 function lifecycleStatus(contract, date = todayLocalISO()) {
   if (contract.status !== 'active') return contract.status;
-  const end = contract.current_terms?.end_date ?? contract.end_date;
   if (contract.start_date && contract.start_date > date) return 'planned';
-  return end && end < date ? 'ended' : 'active';
+  // Only an explicit manager action ends a tenancy. A nominal end date does not.
+  return 'active';
 }
 function assertUnitOpen(db, unitId) {
   const unit = db
@@ -32,8 +32,8 @@ function assertUnitOpen(db, unitId) {
   if (unit && (unit.archived_at || unit.property_archived_at))
     throw Object.assign(new Error('archived_unit_cannot_receive_new_charges_or_contracts'), { status: 409 });
 }
-// Reconcile date-dependent occupancy on API requests, including when a calendar date changes.
-// A manual assignment without a contract is retained for review, never used to generate charges.
+// Start scheduled tenancies without deleting manual or historical assignments.
+// An elapsed contract date must never evict a tenant or reactivate an inactive one.
 function syncRentalOccupancy(db, date = todayLocalISO()) {
   const contracts = decorateContractsWithTerms(db, db.prepare('SELECT * FROM contracts').all(), {
     asOf: date,
@@ -49,18 +49,21 @@ function syncRentalOccupancy(db, date = todayLocalISO()) {
     const tenants = db.prepare('SELECT id, current_unit_id, status FROM tenants').all();
     for (const tenant of tenants) {
       const current = active.find((c) => c.tenant_id === tenant.id);
-      if (current) {
-        if (tenant.current_unit_id !== current.unit_id || tenant.status !== 'active')
-          db.prepare("UPDATE tenants SET current_unit_id = ?, status = 'active' WHERE id = ?").run(
-            current.unit_id,
-            tenant.id,
-          );
-      } else if (
-        closed.has(tenant.current_unit_id) ||
-        active.some((c) => c.unit_id === tenant.current_unit_id && c.tenant_id !== tenant.id) ||
-        contracts.some((c) => c.tenant_id === tenant.id && c.unit_id === tenant.current_unit_id)
-      ) {
-        db.prepare('UPDATE tenants SET current_unit_id = NULL WHERE id = ?').run(tenant.id);
+      if (current && tenant.status === 'active' && tenant.current_unit_id === null) {
+        const occupied = tenants.some(
+          (other) =>
+            other.id !== tenant.id && other.status === 'active' && other.current_unit_id === current.unit_id,
+        );
+        if (!occupied)
+          db.prepare('UPDATE tenants SET current_unit_id = ? WHERE id = ?').run(current.unit_id, tenant.id);
+        if (!occupied) {
+          tenant.current_unit_id = current.unit_id;
+          if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_log'").get())
+            db.prepare(
+              `INSERT INTO audit_log(action,resource,target_id,status_code,request_path)
+              VALUES('reconcile','tenants',?,200,'/maintenance/start-or-continue-tenancy')`,
+            ).run(String(tenant.id));
+        }
       }
     }
     const assigned = new Set(
@@ -74,10 +77,7 @@ function syncRentalOccupancy(db, date = todayLocalISO()) {
     for (const unit of units) {
       if (!closed.has(unit.id) && !contracts.some((c) => c.unit_id === unit.id) && !assigned.has(unit.id))
         continue;
-      const status =
-        !closed.has(unit.id) && (assigned.has(unit.id) || active.some((c) => c.unit_id === unit.id))
-          ? 'rented'
-          : 'vacant';
+      const status = !closed.has(unit.id) && assigned.has(unit.id) ? 'rented' : 'vacant';
       if (unit.status !== status) db.prepare('UPDATE units SET status = ? WHERE id = ?').run(status, unit.id);
     }
   })();
