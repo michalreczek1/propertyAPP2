@@ -4615,3 +4615,97 @@ select.slim {
     color: var(--text-rose);
   }
 }
+
+/* Monthly reports separate the charge period from the receipt date. */
+.cash-received,
+.basis-history > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cash-received {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.cash-received strong {
+  color: var(--cyan);
+  font-family: var(--mono);
+}
+.report-basis {
+  margin-bottom: 16px;
+}
+.basis-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: rgba(148, 163, 184, 0.14);
+}
+.basis-totals > div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 17px 20px;
+  background: #121321;
+}
+.basis-totals > div:last-child {
+  background: #0c1e2b;
+}
+.basis-totals span {
+  color: var(--t1);
+  font-weight: 600;
+  font-size: 13px;
+}
+.basis-totals strong {
+  font: 600 clamp(17px, 1.5vw, 24px) var(--mono);
+  overflow-wrap: anywhere;
+}
+.basis-totals > div:first-child strong {
+  color: var(--emerald);
+}
+.basis-totals > div:last-child strong {
+  color: var(--cyan);
+}
+.basis-totals small,
+.basis-history .hint {
+  color: var(--text-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.basis-history {
+  padding: 16px 20px;
+  font-size: 13px;
+}
+.basis-history .hint {
+  margin: 8px 0;
+}
+.basis-history summary {
+  cursor: pointer;
+  color: var(--t1);
+}
+.basis-history details p {
+  padding: 8px 0;
+}
+@media (max-width: 1050px) {
+  .basis-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .basis-totals > div {
+    padding: 14px;
+  }
+}
+@media (max-width: 520px) {
+  .basis-totals > div {
+    padding: 12px 10px;
+  }
+  .basis-totals span {
+    min-height: 32px;
+    line-height: 16px;
+  }
+  .basis-history {
+    padding: 12px;
+  }
+}

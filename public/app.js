@@ -1782,7 +1782,7 @@ async function renderDashboard(root) {
         <span class="kh-label">Przychód miesiąca ${d.closure ? `(zamknięty v${d.closure.version}${d.closure.has_changes ? ' · oczekuje korekta' : ''})` : ''} <span class="live-dot"></span></span>
         <span class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></span>
         <span class="kh-delta">${deltaPill(r.delta_vs_prev)}</span>
-        <span class="kh-sub">${escapeHtml(periodLabel(State.period))} · ${r.total_units || 0} należności · oczekiwano ${fmtPLN(r.expected || 0)} zł</span>
+        <span class="kh-sub">Suma należności · ${fmtPLN(r.expected || 0)} zł<br>Wpływy wg daty · ${fmtPLN(d.cash_flow.received)} zł</span>
       </button>
       <div class="kpi-sm">
         <div class="ks-icon ki-e"><svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
@@ -1819,8 +1819,8 @@ async function renderDashboard(root) {
     <div class="dash-grid">
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">Płatności bieżącego miesiąca</div>
-            <div class="ch-sub">${escapeHtml(periodLabel(State.period))} · ${noPayments ? 'brak harmonogramu' : `${paidCount}/${d.current_payments.length} opłaconych · ${fmtPLN(r.gross)} PLN`}</div></div>
+          <div><div class="ch-title">Wpłaty na należności</div>
+            <div class="ch-sub">${escapeHtml(periodLabel(State.period))} · ${noPayments ? 'brak harmonogramu' : `${paidCount}/${d.current_payments.length} opłaconych · ${d.closure ? 'teraz ' : ''}${fmtPLN(d.current_payments.reduce((sum, p) => sum + Number(p.total_paid || 0), 0))} PLN`}</div></div>
           <div style="display:flex;gap:8px;align-items:center">
             ${pendingCount > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${State.period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${pendingCount})</button>` : ''}
             <span class="ch-action" data-go="platnosci">Wszystkie →</span>
@@ -1866,9 +1866,9 @@ async function renderDashboard(root) {
     <div class="dash-bottom">
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">Przychody, koszty i podatek</div><div class="ch-sub">12 miesięcy · zaksięgowane wpłaty</div></div>
+          <div><div class="ch-title">Wpłaty, media i podatek</div><div class="ch-sub">12 miesięcy · według okresu należności</div></div>
           <div class="legend">
-            <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Przychód</div>
+            <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Wpłaty</div>
             <div class="leg"><div class="leg-sq" style="background:#06b6d4"></div>Media</div>
             <div class="leg"><div class="leg-sq" style="background:#f59e0b;opacity:.7"></div>Podatek</div>
           </div>
@@ -1882,10 +1882,10 @@ async function renderDashboard(root) {
           ${alertRow(
             d.alerts.overdue_count > 0 ? 'ar-r' : 'ar-e',
             '<polyline points="20 6 9 17 4 12"/>',
-            'Zaległości',
+            'Zaległości · wszystkie okresy',
             d.alerts.overdue_count > 0
               ? `${d.alerts.overdue_count} zaległych · ${fmtPLN(d.alerts.overdue_amount)} zł`
-              : 'wszystko opłacone',
+              : 'brak zaległości',
             'platnosci',
           )}
           ${alertRow(
@@ -1909,7 +1909,7 @@ async function renderDashboard(root) {
     <div class="gc">
       <div class="ch"><div><div class="ch-title">Rozliczenie ${escapeHtml(periodLabel(State.period))}</div><div class="ch-sub">automatyczne — z zaksięgowanych wpłat i kosztów</div></div></div>
       <div class="settle-grid">
-        <div class="settle-cell"><div class="settle-lbl">Przychody (zatwierdzone)</div><div class="settle-val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</div><div class="settle-sub">z ${fmtPLN(r.expected || 0)} oczekiwanych</div></div>
+        <div class="settle-cell"><div class="settle-lbl">Wpłaty na należności</div><div class="settle-val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</div><div class="settle-sub">z ${fmtPLN(r.expected || 0)} oczekiwanych</div></div>
         <div class="settle-cell"><div class="settle-lbl">Koszty</div><div class="settle-val dashboard-cell-edit" role="button" tabindex="0" data-dashboard-costs="all" aria-label="Edytuj koszty miesiąca" style="color:var(--rose)">− ${fmtPLN(e.total)} zł</div><div class="settle-sub">${e.by_category && e.by_category.length ? `${e.by_category.length} kategorii` : 'brak wpisów'}</div></div>
         <div class="settle-cell"><div class="settle-lbl">Podatek (ryczałt)</div><div class="settle-val" style="color:var(--rose)">− ${fmtPLN(t.podatek_suma || 0)} zł</div><div class="settle-sub">${t.rate || 0}% × czynsz ${fmtPLN(r.rent_paid || 0)} zł${(t.podatek_koscielna || 0) > 0 ? ` + ${fmtPLN(t.podatek_koscielna)} zł stałe` : ''}</div></div>
         <div class="settle-cell"><div class="settle-lbl">Netto właściciel</div><div class="settle-val" style="color:var(--emerald);font-size:26px">${fmtPLN(owner)} zł</div><div class="settle-sub">do wypłaty</div></div>
@@ -1998,7 +1998,7 @@ async function renderDashboard(root) {
         ),
         datasets: [
           {
-            label: 'Przychód',
+            label: 'Wpłaty',
             data: d.chart_12m.map((x) => x.revenue),
             borderColor: '#8b5cf6',
             backgroundColor: 'rgba(139,92,246,0.1)',
@@ -2040,8 +2040,7 @@ async function renderDashboard(root) {
 function openRevenueSummary(dashboard) {
   const paid = dashboard.revenue.gross || 0;
   const expected = dashboard.revenue.expected || 0;
-  const missing = Math.max(0, Math.round((expected - paid) * 100) / 100);
-  const surplus = Math.max(0, Math.round((paid - expected) * 100) / 100);
+  const { outstanding: missing, surplus } = dashboard.settlement;
   const trigger = document.getElementById('dashboard-revenue');
   const dialog = modal({
     title: 'Przychód miesiąca',
@@ -2055,7 +2054,9 @@ function openRevenueSummary(dashboard) {
           ${surplus > 0 ? `<tr><th scope="row">Nadwyżka wpłat</th><td class="mono-e">${fmtPLN2(surplus)} zł</td></tr>` : ''}
         </tbody>
       </table>
-      <p class="revenue-summary-note">Czynsz, media i inne opłaty, bez kar. Wpłacono obejmuje zaksięgowane wpłaty i częściowe.</p>
+      <p class="revenue-summary-note">Wpłaty na należności tego miesiąca bez kar. Nadpłaty nie zmniejszają salda innych należności.</p>
+      <div class="cash-received">Wpływy według daty otrzymania <strong>${fmtPLN2(dashboard.cash_flow.received)} zł</strong></div>
+      <p class="revenue-summary-note">Wpływy obejmują pieniądze otrzymane w tym miesiącu, także za inne okresy. Wpłaty bez daty są pominięte.</p>
     </div>`,
     onClose: () => trigger?.focus({ preventScroll: true }),
   });
@@ -2410,25 +2411,25 @@ async function renderPayments(root) {
     `${periodLabel(State.period)} · ${all.length} płatności w okresie 12m`,
     `<button class="tb-btn tb-ghost" id="btn-gen"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Generuj należności</button>
      <button class="tb-btn tb-ghost" id="btn-csv"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>CSV</button>
-     <button class="tb-btn tb-primary" id="btn-add"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj wpłatę</button>`,
+     <button class="tb-btn tb-primary" id="btn-add"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Dodaj należność</button>`,
   );
 
   root.innerHTML = `
     <div class="kpi-strip">
       <div class="kpi-hero">
-        <div class="kh-label">Wpłaty na należności miesiąca <span class="live-dot"></span></div>
+        <div class="kh-label">Wpłaty na należności miesiąca ${dash?.closure ? '· wersja ' + dash.closure.version : ''} <span class="live-dot"></span></div>
         <div class="kh-val">${fmtPLN(r.gross)}<span class="kh-unit">PLN</span></div>
         <div class="kh-delta">${deltaPill(r.delta_vs_prev)}</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-e"><svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg></div>
-        <div class="ks-label">Zatwierdzone</div>
+        <div class="ks-label">Opłacone</div>
         <div class="ks-val">${r.paid_units || 0}<span class="ks-unit">/ ${r.total_units || 0}</span></div>
         <div class="ks-delta delta-n">w okresie</div>
       </div>
       <div class="kpi-sm">
         <div class="ks-icon ki-r"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/></svg></div>
-        <div class="ks-label">Zaległości (wszystkie)</div>
+        <div class="ks-label">Zaległości · 12 mies.</div>
         <div class="ks-val">${overdue.length}<span class="ks-unit">szt.</span></div>
         ${chip(overdue.length === 0 ? 'chip-e' : 'chip-r', overdue.length === 0 ? 'bez zaległości' : `${fmtPLN(overdue.reduce((s, p) => s + paymentExpectedTotal(p) - (p.total_paid || 0), 0))} zł`)}
       </div>
@@ -2442,7 +2443,7 @@ async function renderPayments(root) {
         <div class="ks-icon ki-c"><svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/></svg></div>
         <div class="ks-label">Netto właściciel</div>
         <div class="ks-val">${fmtPLN(owner)}<span class="ks-unit">PLN</span></div>
-        <div class="ks-delta delta-n">po podatku</div>
+        <div class="ks-delta delta-n">po kosztach i podatku</div>
       </div>
     </div>
 
@@ -2486,7 +2487,7 @@ async function renderPayments(root) {
                 <div><div class="ch-title">${escapeHtml(periodLabel(period))}</div>
                   <div class="ch-sub">${paidN}/${rows.length} opłaconych · suma ${fmtPLN(sum)} zł</div></div>
                 <div style="display:flex;gap:8px;align-items:center">
-                  <span class="chip ${allPaid ? 'chip-e' : 'chip-a'}">${allPaid ? '✓ Zatwierdzony' : '⏳ Oczekuje'}</span>
+                  <span class="chip ${allPaid ? 'chip-e' : 'chip-a'}">${allPaid ? 'Opłacone' : 'Do zapłaty'}</span>
                   ${remN > 0 ? `<button class="tb-btn tb-primary" data-approve-month="${period}" style="font-size:12px;padding:6px 12px">Zamknij miesiąc (${remN})</button>` : ''}
                 </div>
               </div>
@@ -2526,7 +2527,7 @@ async function renderPayments(root) {
         <div class="gc">
           <div class="ch"><div><div class="ch-title">Podsumowanie</div><div class="ch-sub">${escapeHtml(periodLabel(State.period))}</div></div></div>
           <div style="padding:16px 20px">
-            <div class="summary-row"><span class="lbl">Przychody (zatwierdzone)</span><span class="val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</span></div>
+            <div class="summary-row"><span class="lbl">Wpłaty na należności</span><span class="val" style="color:var(--emerald)">+ ${fmtPLN(r.gross)} zł</span></div>
             <div class="summary-row"><span class="lbl">Oczekiwane bez kar</span><span class="val" style="color:var(--text-muted)">${fmtPLN(r.expected || 0)} zł</span></div>
             ${r.late_fee_expected || r.late_fee_balance ? `<div class="summary-row"><span class="lbl">Kary naliczone / do rozliczenia</span><span class="val" style="color:var(--rose)">${fmtPLN(r.late_fee_expected || 0)} zł / ${fmtPLN(r.late_fee_balance || 0)} zł</span></div>` : ''}
             <div class="summary-row"><span class="lbl">Podatek</span><span class="val" style="color:var(--rose)">− ${fmtPLN(t.podatek_suma || 0)} zł</span></div>
@@ -4844,9 +4845,56 @@ async function renderReports(root) {
   const margin = totals.margin || 0;
   const palette = ['#06b6d4', '#8b5cf6', '#f59e0b', '#f43f5e', '#10b981', '#a78bfa'];
 
-  const selProp = State.reportProp || 'all';
-  const propsToShow =
-    selProp === 'all' ? r.properties : r.properties.filter((p) => String(p.id) === String(selProp));
+  function unitTable(id) {
+    const selected = r.properties.find((p) => String(p.id) === id);
+    const rows = selected ? r.per_unit.filter((u) => u.property_id === selected.id) : r.per_unit;
+    const paid = rows.reduce((sum, row) => sum + Number(row.total_paid || 0), 0);
+    const costs = rows.reduce((sum, row) => sum + Number(row.expenses || 0), 0);
+    return `    <div class="gc">
+      <div class="ch"><div><div class="ch-title">Rozliczenie lokali · ${escapeHtml(selected?.name || 'Wszystkie nieruchomości')}</div><div class="ch-sub">${escapeHtml(r.period_label)} · pozycje · ${rows.length} · koszty bezpośrednie + alokowane</div></div></div>
+      <div style="overflow-x:auto">
+        <table class="t">
+          <thead><tr><th>#</th><th>Lokal</th><th>Najemca</th><th>Czynsz</th><th>Media</th><th>Inne</th><th>Kary</th><th>Razem bez kar</th><th>Wpłacono bez kar</th><th>Koszty (bezp. + alok.)</th><th>Status</th><th>Marża przed podatkiem</th></tr></thead>
+          <tbody>${rows
+            .map((u, i) => {
+              const st = STATUS_CHIP[u.status] || { cls: 'chip-n', label: '—' };
+              const rev = Number(u.total_paid || 0);
+              const margin = rev ? (rev - (u.expenses || 0)) / rev : 0;
+              const mc = margin >= 0.7 ? 'emerald' : margin >= 0.5 ? 'cyan' : margin >= 0 ? 'amber' : 'rose';
+              return `<tr>
+              <td class="mono-m">${String(i + 1).padStart(2, '0')}</td>
+              <td><div style="font-weight:600;font-size:13px">${escapeHtml(u.property_name || '—')} ${u.unit_code ? '/ ' + escapeHtml(u.unit_code) : ''}</div></td>
+              <td>${u.tenant_name ? `<div class="t-tenant">${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span></div>` : '<span style="color:var(--text-subtle)">brak należności</span>'}</td>
+              <td class="mono">${fmtPLN(u.rent_amount)} zł</td>
+              <td class="mono">${fmtPLN(u.media_amount)} zł</td>
+              <td class="mono${u.other_amount ? '-a' : '-m'}">${u.other_amount ? fmtPLN(u.other_amount) + ' zł' : '—'}</td>
+              <td class="mono${u.late_fee_amount ? '-a' : '-m'}">${u.late_fee_amount ? fmtPLN(u.late_fee_amount) + ' zł' : '—'}</td>
+              <td class="mono-e">${fmtPLN(u.gross)} zł</td>
+              <td class="mono">${fmtPLN(u.total_paid)} zł</td>
+              <td class="mono${u.expenses ? '-r' : '-m'}" title="Bezpośrednie: ${fmtPLN(u.direct_expenses || 0)} zł · alokowane: ${fmtPLN(u.allocated_expenses || 0)} zł">${u.expenses ? fmtPLN(u.expenses) + ' zł' : '—'}</td>
+              <td><span class="chip ${st.cls}">${st.label}</span></td>
+              <td><div style="font-size:12px;font-weight:600;color:var(--${mc})">${rev ? (margin * 100).toFixed(1) + '%' : '—'}</div><div class="margin-bar"><div class="margin-fill" style="width:${Math.max(0, Math.min(100, margin * 100))}%;background:var(--${mc})"></div></div></td>
+            </tr>`;
+            })
+            .join('')}</tbody>
+          <tfoot><tr>
+            <td colspan="3" style="font-size:13px">Suma</td>
+            <td class="mono">${fmtPLN(rows.reduce((s, u) => s + (u.rent_amount || 0), 0))} zł</td>
+            <td class="mono">${fmtPLN(rows.reduce((s, u) => s + (u.media_amount || 0), 0))} zł</td>
+            <td class="mono">${fmtPLN(rows.reduce((s, u) => s + (u.other_amount || 0), 0))} zł</td>
+            <td class="mono-a">${fmtPLN(rows.reduce((s, u) => s + (u.late_fee_amount || 0), 0))} zł</td>
+            <td class="mono-e" style="font-size:13px">${fmtPLN(rows.reduce((s, u) => s + (u.gross || 0), 0))} zł</td>
+            <td class="mono">${fmtPLN(rows.reduce((s, u) => s + (u.total_paid || 0), 0))} zł</td>
+            <td class="mono-r" style="font-size:13px">${fmtPLN(rows.reduce((s, u) => s + (u.expenses || 0), 0))} zł</td>
+            <td></td>
+            <td style="font-size:13px;font-weight:700;color:var(--emerald)">${paid ? (((paid - costs) * 100) / paid).toFixed(1) + '%' : '—'}</td>
+          </tr></tfoot>
+        </table>
+      </div>
+    </div>`;
+  }
+
+  const selProp = r.properties.some((p) => String(p.id) === State.reportProp) ? State.reportProp : 'all';
 
   setTopbar(
     VIEW_TITLES.raporty,
@@ -4863,47 +4911,25 @@ async function renderReports(root) {
       ${r.versions?.length ? '<details><summary>Historia wersji rozliczenia</summary>' + r.versions.map((v) => '<p>Wersja ' + v.version + ' · ' + escapeHtml(v.created_at + ' · ' + v.reason) + ' · wpłaty ' + fmtPLN(v.totals.revenue) + ' zł · podatek ' + fmtPLN(v.totals.tax_total) + ' zł · stawka ' + v.totals.tax_rate + '% · <a href="/api/export/report.pdf?period=' + State.period + '&version=' + v.version + '">Pobierz PDF tej wersji</a></p>').join('') + '</details>' : ''}
     </div>
 
-    <div class="panel" style="padding:16px;margin-bottom:16px">
-      <h3>Wpływy według daty otrzymania · ${escapeHtml(r.period_label)}</h3><a class="tb-btn tb-ghost" href="/api/export/receipts.csv?period=${State.period}">Eksport wpływów CSV</a>
-      <p>Otrzymano: <strong>${fmtPLN(r.cash_flow.received)} zł</strong></p>
-      <p class="hint">Wpłaty bez znanej daty: ${r.cash_flow.unknown_date.count} · ${fmtPLN(r.cash_flow.unknown_date.amount)} zł. Nie są przypisane do miesiąca wpływu.</p>
-      <details><summary>Historia wpływów</summary>${r.cash_flow.entries.map((e) => '<p>' + escapeHtml(e.received_on + ' · ' + (e.tenant_name || '—') + ' · należność ' + e.period) + ' · ' + fmtPLN(e.amount) + ' zł</p>').join('')}</details>
-      <h3>Rozliczenie należności za ${escapeHtml(r.period_label)}</h3>
-      <p class="hint">Poniższe zestawienie przypisuje wpłaty do okresu należności, niezależnie od daty wpływu.</p>
-    </div>
-    <div class="prop-selector">
-      <div class="prop-card${selProp === 'all' ? ' sel' : ''}" data-rp="all">
-        <div style="display:flex;justify-content:space-between"><div style="width:36px;height:36px;border-radius:10px;background:var(--violet-l);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--violet);fill:none;stroke-width:1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>${chip('chip-v', 'wszystkie')}</div>
-        <div class="pc-name">Wszystkie nieruchomości</div><div class="pc-addr">${r.properties.length} obiekty</div>
-        <div class="pc-stats">
-          <div><div class="pcs-lbl">Przychód</div><div class="pcs-val" style="color:var(--emerald)">${fmtPLN(totals.revenue)}</div></div>
-          <div><div class="pcs-lbl">Marża</div><div class="pcs-val" style="color:var(--emerald)">${(margin * 100).toFixed(0)}%</div></div>
-          <div><div class="pcs-lbl">Koszty</div><div class="pcs-val">${fmtPLN(totals.expenses)}</div></div>
-          <div><div class="pcs-lbl">Lokali</div><div class="pcs-val">${r.properties.reduce((s, p) => s + (p.units_count || 0), 0)}</div></div>
-        </div>
+    <section class="gc report-basis" aria-label="Wpłaty i wpływy">
+      <div class="basis-totals">
+        <div><span>Wpłaty na należności</span><strong>${fmtPLN2(totals.revenue)} zł</strong><small>Za ${escapeHtml(r.period_label)}, bez kar</small></div>
+        <div><span>Do zapłaty</span><strong>${fmtPLN2(r.settlement.outstanding)} zł</strong><small>Bez kar i kompensowania nadpłat</small></div>
+        <div><span>Nadpłaty</span><strong>${fmtPLN2(r.settlement.surplus)} zł</strong><small>Ponad kwoty poszczególnych należności</small></div>
+        <div><span>Wpływy według daty otrzymania</span><strong>${fmtPLN2(r.cash_flow.received)} zł</strong><small>Otrzymane w miesiącu, także za inne okresy</small></div>
       </div>
-      ${r.properties
-        .map(
-          (p, i) => `
-        <div class="prop-card${String(selProp) === String(p.id) ? ' sel' : ''}" data-rp="${p.id}">
-          <div style="display:flex;justify-content:space-between"><div style="width:36px;height:36px;border-radius:10px;background:var(--${i % 2 ? 'cyan' : 'emerald'}-l);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--${i % 2 ? 'cyan' : 'emerald'});fill:none;stroke-width:1.8"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>${chip(p.units_rented === p.units_count ? 'chip-e' : 'chip-c', p.units_rented === p.units_count ? '100%' : `${p.units_rented}/${p.units_count}`, p.units_rented === p.units_count)}</div>
-          <div class="pc-name">${escapeHtml(p.name)}</div><div class="pc-addr">${p.units_count} ${p.units_count === 1 ? 'lokal' : 'lokali'}${p.district ? ' · ' + escapeHtml(p.district) : ''}</div>
-          <div class="pc-stats">
-            <div><div class="pcs-lbl">Przychód</div><div class="pcs-val" style="color:var(--emerald)">${fmtPLN(p.revenue)}</div></div>
-            <div><div class="pcs-lbl">Marża</div><div class="pcs-val" style="color:var(--emerald)">${((p.margin || 0) * 100).toFixed(0)}%</div></div>
-            <div><div class="pcs-lbl">Koszty</div><div class="pcs-val">${fmtPLN(p.expenses)}</div></div>
-            <div><div class="pcs-lbl">Najemców</div><div class="pcs-val">${p.units_rented || 0}</div></div>
-          </div>
-        </div>`,
-        )
-        .join('')}
-    </div>
+      <div class="basis-history"><div><h3>Historia wpływów · ${escapeHtml(r.period_label)}</h3><a class="tb-btn tb-ghost" href="/api/export/receipts.csv?period=${State.period}${r.closure ? '&version=' + r.closure.version : ''}">Eksport wpływów CSV</a></div>
 
-    ${renderOwnerStatement(ownerReport)}
+      <p class="hint">Wpłaty bez daty · wszystkie okresy · ${r.cash_flow.unknown_date.count} · ${fmtPLN(r.cash_flow.unknown_date.amount)} zł. Nie są przypisane do miesiąca wpływu.</p>
+      <details><summary>Pokaż wpisy (${r.cash_flow.entries.length})</summary>${r.cash_flow.entries.map((e) => '<p>' + escapeHtml(e.received_on + ' · ' + (e.tenant_name || '—') + ' · należność ' + e.period) + ' · ' + fmtPLN(e.amount) + ' zł</p>').join('')}</details>
+      </div>
+    </section>
+
+    <h3 class="ch-title">Cały portfel · ${escapeHtml(r.period_label)}</h3>
 
     <div class="gc">
       <div class="sum-grid sum-grid-5">
-        <div class="sum-cell"><div class="sc-lbl">Przychód brutto</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">z ${fmtPLN(totals.expected_revenue || 0)} oczekiwanych bez kar</div><div class="sc-bar"><div class="sc-fill" style="width:${totals.expected_revenue ? Math.min(100, (totals.revenue / totals.expected_revenue) * 100) : 0}%;background:var(--emerald)"></div></div></div>
+        <div class="sum-cell"><div class="sc-lbl">Wpłaty na należności</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">z ${fmtPLN(totals.expected_revenue || 0)} oczekiwanych bez kar</div><div class="sc-bar"><div class="sc-fill" style="width:${totals.expected_revenue ? Math.min(100, (r.settlement.collected / totals.expected_revenue) * 100) : 0}%;background:var(--emerald)"></div></div></div>
         <div class="sum-cell"><div class="sc-lbl">Łączne koszty</div><div class="sc-val">${fmtPLN(totals.expenses)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">w okresie</div><div class="sc-bar"><div class="sc-fill" style="width:${totals.revenue ? Math.min(100, (totals.expenses / totals.revenue) * 100) : 0}%;background:var(--rose)"></div></div></div>
         <div class="sum-cell"><div class="sc-lbl">Podatek (ryczałt)</div><div class="sc-val">${fmtPLN(totals.tax_total || 0)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">${totals.tax_rate || 0}% × ${fmtPLN(totals.rent_paid || 0)} zł czynszu${(totals.tax_koscielna || 0) > 0 ? ` + ${fmtPLN(totals.tax_koscielna)} zł stałe` : ''}</div><div class="sc-bar"><div class="sc-fill" style="width:${totals.revenue ? Math.min(100, ((totals.tax_total || 0) / totals.revenue) * 100) : 0}%;background:var(--violet)"></div></div></div>
         <div class="sum-cell"><div class="sc-lbl">Netto właściciel</div><div class="sc-val">${fmtPLN(totals.net)}<span class="sc-unit"> PLN</span></div><div class="sc-delta ${totals.net >= 0 ? 'delta-up' : 'delta-dn'}">po kosztach + podatku</div><div class="sc-bar"><div class="sc-fill" style="width:${totals.revenue ? Math.max(0, Math.min(100, (totals.net / totals.revenue) * 100)) : 0}%;background:var(--cyan)"></div></div></div>
@@ -4916,10 +4942,10 @@ async function renderReports(root) {
     <div class="chart-grid">
       <div class="gc">
         <div class="ch">
-          <div><div class="ch-title">Przychody i koszty</div><div class="ch-sub">12 miesięcy · zaksięgowane wpłaty</div></div>
+          <div><div class="ch-title">Wpłaty i koszty</div><div class="ch-sub">12 miesięcy · według okresu należności</div></div>
           <div class="legend">
-            <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Przychód</div>
-            <div class="leg"><div class="leg-sq" style="background:#6b6ba0"></div>Koszty</div>
+            <div class="leg"><div class="leg-sq" style="background:#8b5cf6"></div>Wpłaty</div>
+            <div class="leg"><div class="leg-sq" style="background:#6b6ba0"></div>Koszty + podatek</div>
             <div class="leg"><div class="leg-sq" style="background:#06b6d4"></div>Netto</div>
           </div>
         </div>
@@ -4955,48 +4981,37 @@ async function renderReports(root) {
       </div>
     </div>
 
-    <div class="gc">
-      <div class="ch"><div><div class="ch-title">Szczegół per lokal</div><div class="ch-sub">${escapeHtml(r.period_label)} · ${r.per_unit.length} pozycji · koszty bezpośrednie + alokowane</div></div></div>
-      <div style="overflow-x:auto">
-        <table class="t">
-          <thead><tr><th>#</th><th>Lokal</th><th>Najemca</th><th>Czynsz</th><th>Media</th><th>Inne</th><th>Kary</th><th>Razem bez kar</th><th>Wpłacono bez kar</th><th>Koszty (bezp. + alok.)</th><th>Status</th><th>Marża</th></tr></thead>
-          <tbody>${r.per_unit
-            .map((u, i) => {
-              const st = STATUS_CHIP[u.status] || { cls: 'chip-n', label: '—' };
-              const rev = Number(u.total_paid || 0);
-              const margin = rev ? (rev - (u.expenses || 0)) / rev : 0;
-              const mc = margin >= 0.7 ? 'emerald' : margin >= 0.5 ? 'cyan' : margin >= 0 ? 'amber' : 'rose';
-              return `<tr>
-              <td class="mono-m">${String(i + 1).padStart(2, '0')}</td>
-              <td><div style="font-weight:600;font-size:13px">${escapeHtml(u.property_name || '—')} ${u.unit_code ? '/ ' + escapeHtml(u.unit_code) : ''}</div></td>
-              <td>${u.tenant_name ? `<div class="t-tenant">${avatar(u.tenant_name)}<span class="t-name">${escapeHtml(u.tenant_name)}</span></div>` : '<span style="color:var(--text-subtle)">— wolne —</span>'}</td>
-              <td class="mono">${fmtPLN(u.rent_amount)} zł</td>
-              <td class="mono">${fmtPLN(u.media_amount)} zł</td>
-              <td class="mono${u.other_amount ? '-a' : '-m'}">${u.other_amount ? fmtPLN(u.other_amount) + ' zł' : '—'}</td>
-              <td class="mono${u.late_fee_amount ? '-a' : '-m'}">${u.late_fee_amount ? fmtPLN(u.late_fee_amount) + ' zł' : '—'}</td>
-              <td class="mono-e">${fmtPLN(u.gross)} zł</td>
-              <td class="mono">${fmtPLN(u.total_paid)} zł</td>
-              <td class="mono${u.expenses ? '-r' : '-m'}" title="Bezpośrednie: ${fmtPLN(u.direct_expenses || 0)} zł · alokowane: ${fmtPLN(u.allocated_expenses || 0)} zł">${u.expenses ? fmtPLN(u.expenses) + ' zł' : '—'}</td>
-              <td><span class="chip ${st.cls}">${st.label}</span></td>
-              <td><div style="font-size:12px;font-weight:600;color:var(--${mc})">${(margin * 100).toFixed(1)}%</div><div class="margin-bar"><div class="margin-fill" style="width:${Math.max(0, Math.min(100, margin * 100))}%;background:var(--${mc})"></div></div></td>
-            </tr>`;
-            })
-            .join('')}</tbody>
-          <tfoot><tr>
-            <td colspan="3" style="font-size:13px">Suma</td>
-            <td class="mono">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.rent_amount || 0), 0))} zł</td>
-            <td class="mono">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.media_amount || 0), 0))} zł</td>
-            <td class="mono">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.other_amount || 0), 0))} zł</td>
-            <td class="mono-a">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.late_fee_amount || 0), 0))} zł</td>
-            <td class="mono-e" style="font-size:13px">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.gross || 0), 0))} zł</td>
-            <td class="mono">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.total_paid || 0), 0))} zł</td>
-            <td class="mono-r" style="font-size:13px">${fmtPLN(r.per_unit.reduce((s, u) => s + (u.expenses || 0), 0))} zł</td>
-            <td></td>
-            <td style="font-size:13px;font-weight:700;color:var(--emerald)">${(margin * 100).toFixed(1)}%</td>
-          </tr></tfoot>
-        </table>
+    <div><h3 class="ch-title">Rozliczenie lokali</h3><div class="ch-sub">Wybierz nieruchomość, aby zawęzić tabelę poniżej. Podsumowania portfela pozostają bez zmian.</div></div>
+    <div class="prop-selector">
+      <div role="button" tabindex="0" aria-controls="unit-breakdown" class="prop-card${selProp === 'all' ? ' sel' : ''}" data-rp="all" aria-pressed="${selProp === 'all'}">
+        <div style="display:flex;justify-content:space-between"><div style="width:36px;height:36px;border-radius:10px;background:var(--violet-l);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--violet);fill:none;stroke-width:1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>${chip('chip-v', 'wszystkie')}</div>
+        <div class="pc-name">Wszystkie nieruchomości</div><div class="pc-addr">${r.properties.length} obiekty</div>
+        <div class="pc-stats">
+          <div><div class="pcs-lbl">Wpłaty</div><div class="pcs-val" style="color:var(--emerald)">${fmtPLN(totals.revenue)}</div></div>
+          <div><div class="pcs-lbl">Marża</div><div class="pcs-val" style="color:var(--emerald)">${(margin * 100).toFixed(0)}%</div></div>
+          <div><div class="pcs-lbl">Koszty</div><div class="pcs-val">${fmtPLN(totals.expenses)}</div></div>
+          <div><div class="pcs-lbl">Lokali</div><div class="pcs-val">${r.properties.reduce((s, p) => s + (p.units_count || 0), 0)}</div></div>
+        </div>
       </div>
-    </div>`;
+      ${r.properties
+        .map(
+          (p, i) => `
+        <div role="button" tabindex="0" aria-controls="unit-breakdown" class="prop-card${String(selProp) === String(p.id) ? ' sel' : ''}" data-rp="${p.id}" aria-pressed="${String(p.id) === selProp}">
+          <div style="display:flex;justify-content:space-between"><div style="width:36px;height:36px;border-radius:10px;background:var(--${i % 2 ? 'cyan' : 'emerald'}-l);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:var(--${i % 2 ? 'cyan' : 'emerald'});fill:none;stroke-width:1.8"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>${chip('chip-c', 'Lokale')}</div>
+          <div class="pc-name">${escapeHtml(p.name)}</div><div class="pc-addr">${p.units_count} ${p.units_count === 1 ? 'lokal' : 'lokali'}${p.district ? ' · ' + escapeHtml(p.district) : ''}</div>
+          <div class="pc-stats">
+            <div><div class="pcs-lbl">Wpłaty</div><div class="pcs-val" style="color:var(--emerald)">${fmtPLN(p.revenue)}</div></div>
+            <div><div class="pcs-lbl">Marża</div><div class="pcs-val" style="color:var(--emerald)">${((p.margin || 0) * 100).toFixed(0)}%</div></div>
+            <div><div class="pcs-lbl">Koszty</div><div class="pcs-val">${fmtPLN(p.expenses)}</div></div>
+            <div><div class="pcs-lbl">Należności</div><div class="pcs-val">${r.per_unit.filter((u) => u.property_id === p.id && u.payment_id).length}</div></div>
+          </div>
+        </div>`,
+        )
+        .join('')}
+    </div>
+
+    <div id="unit-breakdown" aria-live="polite">${unitTable(selProp)}</div>
+    ${renderOwnerStatement(ownerReport)}`;
 
   document.getElementById('btn-refresh').onclick = () => render();
   root.querySelector('[data-close-report]')?.addEventListener('click', async () => {
@@ -5017,13 +5032,23 @@ async function renderReports(root) {
   document.getElementById('btn-pdf').onclick = () => {
     window.location = `/api/export/report.pdf?period=${State.period}&v=${Date.now()}`;
   };
-  document.querySelectorAll('[data-rp]').forEach(
-    (el) =>
-      (el.onclick = () => {
-        State.reportProp = el.dataset.rp;
-        render();
-      }),
-  );
+  const cards = root.querySelectorAll('[data-rp]');
+  for (const card of cards) {
+    card.onclick = () => {
+      State.reportProp = card.dataset.rp;
+      for (const item of cards) {
+        item.classList.toggle('sel', item === card);
+        item.setAttribute('aria-pressed', String(item === card));
+      }
+      root.querySelector('#unit-breakdown').innerHTML = unitTable(State.reportProp);
+    };
+    card.onkeydown = (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        card.click();
+      }
+    };
+  }
 
   const ctx = document.getElementById('r-chart');
   if (ctx && r.chart_12m) {
@@ -5036,7 +5061,7 @@ async function renderReports(root) {
         ),
         datasets: [
           {
-            label: 'Przychód',
+            label: 'Wpłaty',
             data: r.chart_12m.map((x) => x.revenue),
             borderColor: '#8b5cf6',
             backgroundColor: 'rgba(139,92,246,0.1)',
@@ -5088,8 +5113,8 @@ function renderOwnerStatement(report) {
     </summary>
     <div class="owner-statement-body">
       <div class="sum-grid sum-grid-5">
-        <div class="sum-cell"><div class="sc-lbl">Ściągalność</div><div class="sc-val">${fmtPLN2(totals.collection_rate)}<span class="sc-unit">%</span></div><div class="sc-delta ${totals.collection_rate >= 95 ? 'delta-up' : 'delta-dn'}">${fmtPLN(totals.revenue)} / ${fmtPLN(totals.expected)} zł</div></div>
-        <div class="sum-cell"><div class="sc-lbl">Przychód 12 mies.</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">zaksięgowane wpłaty</div></div>
+        <div class="sum-cell"><div class="sc-lbl">Ściągalność</div><div class="sc-val">${fmtPLN2(totals.collection_rate)}<span class="sc-unit">%</span></div><div class="sc-delta ${totals.collection_rate >= 95 ? 'delta-up' : 'delta-dn'}">${fmtPLN(totals.collected)} / ${fmtPLN(totals.expected)} zł · bez nadpłat</div></div>
+        <div class="sum-cell"><div class="sc-lbl">Wpłaty za 12 mies.</div><div class="sc-val">${fmtPLN(totals.revenue)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">zaksięgowane wpłaty</div></div>
         <div class="sum-cell"><div class="sc-lbl">Koszty</div><div class="sc-val">${fmtPLN(totals.expenses)}<span class="sc-unit"> PLN</span></div><div class="sc-delta delta-n">${fmtPLN2(totals.cost_ratio)}% przychodu</div></div>
         <div class="sum-cell"><div class="sc-lbl">Netto właściciela</div><div class="sc-val">${fmtPLN(totals.net)}<span class="sc-unit"> PLN</span></div><div class="sc-delta ${totals.net >= 0 ? 'delta-up' : 'delta-dn'}">po kosztach i podatku</div></div>
         <div class="sum-cell"><div class="sc-lbl">Marża netto</div><div class="sc-val">${fmtPLN2(totals.net_margin)}<span class="sc-unit">%</span></div><div class="sc-delta delta-n">wynik / przychód</div></div>

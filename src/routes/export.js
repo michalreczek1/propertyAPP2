@@ -135,7 +135,12 @@ router.get('/payments.csv', (req, res) => {
 
 router.get('/receipts.csv', (req, res) => {
   const period = req.query.period || currentPeriod();
-  const cash = cashFlowForPeriod(db, period, req);
+  if (req.query.version && !/^[1-9]\d*$/.test(req.query.version))
+    return res.status(400).json({ error: 'invalid_report_version' });
+  const cash = req.query.version
+    ? monthlyFinanceSummary(db, period, req, { version: Number(req.query.version), includeChart: false })
+        .cash_flow
+    : cashFlowForPeriod(db, period, req);
   const lines = [['received_on', 'charge_period', 'tenant', 'contract_id', 'amount'].join(',')];
   for (const entry of cash.entries) {
     lines.push(
@@ -186,10 +191,12 @@ router.get('/report.pdf', (req, res) => {
     .font(fonts.regular)
     .fontSize(11)
     .text(`Wpłaty na należności tego okresu: ${fmtPLN(summary.revenue.gross)} PLN`);
-  doc.text(`  - Czynsz zatwierdzony: ${fmtPLN(summary.revenue.rent_paid)} PLN`);
-  doc.text(`  - Media + czynsz w przychodach: ${fmtPLN(summary.revenue.media)} PLN`);
-  doc.text(`  - Inne zatwierdzone: ${fmtPLN(summary.revenue.other_paid || 0)} PLN`);
-  doc.text(`Oczekiwany przychód: ${fmtPLN(summary.revenue.expected)} PLN`);
+  doc.text(`  - Wpłaty na czynsz: ${fmtPLN(summary.revenue.rent_paid)} PLN`);
+  doc.text(`  - Wpłaty na media: ${fmtPLN(summary.revenue.media)} PLN`);
+  doc.text(`  - Wpłaty na inne opłaty: ${fmtPLN(summary.revenue.other_paid || 0)} PLN`);
+  doc.text(`Należności bez kar: ${fmtPLN(summary.revenue.expected)} PLN`);
+  doc.text(`Pozostało do zapłaty bez kar: ${fmtPLN(summary.settlement.outstanding)} PLN`);
+  doc.text(`Nadpłaty: ${fmtPLN(summary.settlement.surplus)} PLN`);
   doc.text(`Koszty: ${fmtPLN(summary.expenses.total)} PLN`);
   if (ownerCosts.management) doc.text(`  - Zarządzanie: ${fmtPLN(ownerCosts.management)} PLN`);
   if (ownerCosts.mortgage_total) doc.text(`  - Kredyty: ${fmtPLN(ownerCosts.mortgage_total)} PLN`);

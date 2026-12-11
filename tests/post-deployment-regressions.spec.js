@@ -126,3 +126,44 @@ test('undoing a bank allocation reverses its original cash month and keeps a lat
     await f.cleanup();
   }
 });
+
+test('overpayments cannot cover another tenant’s outstanding charge, and cash uses receipt dates', async ({
+  request,
+}) => {
+  const a = await fixture(request),
+    b = await fixture(request);
+  try {
+    const period = '2025-11';
+    const get = async (path) => (await request.get('/api/' + path)).json();
+    await a.receipt(1020, '2025-11-10');
+    await b.receipt(980, '2025-12-01');
+    const dashboard = await get('dashboard?period=' + period);
+    const report = await get('reports?period=' + period);
+    expect(dashboard.settlement).toEqual({ outstanding: 20, surplus: 20, collected: 1980 });
+    expect(report.settlement).toEqual(dashboard.settlement);
+    expect(dashboard.revenue.gross).toBe(2000);
+    expect(report.cash_flow.received).toBe(1020);
+    const owner = await get('reports/owner-statement?from=' + period + '&to=' + period);
+    expect(owner.totals).toMatchObject({
+      collection_rate: 99,
+      collected: 1980,
+      outstanding: 20,
+      surplus: 20,
+    });
+    expect(owner.properties.find((p) => p.property_id === b.property.id).collection_rate).toBe(98);
+    expect(owner.properties.find((p) => p.property_id === a.property.id).collection_rate).toBe(100);
+    expect((await request.post('/api/payments/approve-month', { data: { period } })).ok()).toBeTruthy();
+    await b.receipt(20, '2025-11-29');
+    const closed = await get('reports?period=' + period);
+    expect(closed.closure.has_changes).toBeTruthy();
+    expect(closed.settlement).toEqual(report.settlement);
+    const csv = await request.get('/api/export/receipts.csv?period=' + period + '&version=1');
+    expect(csv.ok()).toBeTruthy();
+    expect(await csv.text()).not.toContain('2025-11-29');
+    const next = await get('dashboard?period=2025-12');
+    expect(next.chart_12m.find((row) => row.period === period).revenue).toBe(2000);
+  } finally {
+    await a.cleanup();
+    await b.cleanup();
+  }
+});

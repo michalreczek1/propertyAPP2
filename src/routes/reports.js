@@ -41,6 +41,7 @@ router.get('/', (req, res) => {
   res.json({
     period: summary.period,
     period_label: summary.period_label,
+    settlement: summary.settlement,
     cash_flow: summary.cash_flow,
     closure: summary.closure,
     correction_preview: summary.correction_preview,
@@ -173,12 +174,16 @@ router.get('/owner-statement', (req, res) => {
         name: property.name,
         revenue: 0,
         expected: 0,
+        collected: 0,
         expenses: 0,
         tax: 0,
         net: 0,
       };
       current.revenue += Number(property.revenue || 0);
       current.expected += Number(property.expected_revenue || 0);
+      current.collected += summary.per_unit
+        .filter((row) => row.property_id === property.id)
+        .reduce((sum, row) => sum + Math.min(Number(row.total_paid || 0), Number(row.gross || 0)), 0);
       current.expenses += Number(property.expenses || 0);
       current.tax += Number(property.tax || 0);
       current.net += Number(property.net || 0);
@@ -194,6 +199,9 @@ router.get('/owner-statement', (req, res) => {
       period,
       revenue: summary.totals.revenue,
       expected: summary.totals.expected_revenue,
+      collected: summary.settlement.collected,
+      outstanding: summary.settlement.outstanding,
+      surplus: summary.settlement.surplus,
       expenses: summary.totals.expenses,
       tax: summary.totals.tax_total,
       net: summary.totals.net,
@@ -202,14 +210,23 @@ router.get('/owner-statement', (req, res) => {
 
   const totals = trend.reduce(
     (result, month) => {
-      for (const key of ['revenue', 'expected', 'expenses', 'tax', 'net'])
+      for (const key of [
+        'revenue',
+        'expected',
+        'collected',
+        'outstanding',
+        'surplus',
+        'expenses',
+        'tax',
+        'net',
+      ])
         result[key] += Number(month[key] || 0);
       return result;
     },
-    { revenue: 0, expected: 0, expenses: 0, tax: 0, net: 0 },
+    { revenue: 0, expected: 0, collected: 0, outstanding: 0, surplus: 0, expenses: 0, tax: 0, net: 0 },
   );
   for (const key of Object.keys(totals)) totals[key] = round2(totals[key]);
-  totals.collection_rate = totals.expected ? round2((totals.revenue / totals.expected) * 100) : 0;
+  totals.collection_rate = totals.expected ? round2((totals.collected / totals.expected) * 100) : 0;
   totals.cost_ratio = totals.revenue ? round2((totals.expenses / totals.revenue) * 100) : 0;
   totals.net_margin = totals.revenue ? round2((totals.net / totals.revenue) * 100) : 0;
 
@@ -264,10 +281,11 @@ router.get('/owner-statement', (req, res) => {
       ...property,
       revenue: round2(property.revenue),
       expected: round2(property.expected),
+      collected: round2(property.collected),
       expenses: round2(property.expenses),
       tax: round2(property.tax),
       net: round2(property.net),
-      collection_rate: property.expected ? round2((property.revenue / property.expected) * 100) : 0,
+      collection_rate: property.expected ? round2((property.collected / property.expected) * 100) : 0,
       net_margin: property.revenue ? round2((property.net / property.revenue) * 100) : 0,
     }))
     .sort((a, b) => b.net - a.net);

@@ -298,7 +298,7 @@ test('dashboard and expenses render without clipping the app shell', async ({ pa
 
 test('reports page exposes consistent finance cards', async ({ page }) => {
   await page.goto('/#raporty');
-  await expect(page.getByText('Przychód brutto')).toBeVisible();
+  await expect(page.locator('.basis-totals').getByText('Wpłaty na należności')).toBeVisible();
   await expect(page.getByText('Łączne koszty')).toBeVisible();
   await expect(page.getByText('Podatek (ryczałt)')).toBeVisible();
   await expect(page.getByText('Raport podatkowy')).toBeVisible();
@@ -1418,7 +1418,8 @@ test('booking a receipt keeps the current scroll position', async ({ page, reque
 test('tablet views keep large tables inside the app shell', async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.goto('/#raporty');
-  await expect(page.getByText('Szczegół per lokal')).toBeVisible();
+  await expect(page.locator('#unit-breakdown .ch-title')).toContainText('Rozliczenie lokali');
+  await expect(page.locator('#unit-breakdown table')).toBeVisible();
 
   const overflow = await page.evaluate(() => {
     const content = document.querySelector('.content');
@@ -1565,6 +1566,9 @@ for (const width of [1440, 390]) {
       expect((await (await request.get('/api/payments/' + first.paymentId)).json()).total_paid).toBe(500);
       await page.goto('/#raporty');
       await expect(page.getByText('Wpływy według daty otrzymania', { exact: false })).toBeVisible();
+      const basis = page.locator('.report-basis');
+      expect(await basis.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+      await basis.screenshot({ path: testInfo.outputPath('basis-' + width + '.png') });
       await page.screenshot({
         path: testInfo.outputPath('cash-report-audit-' + width + '.png'),
         fullPage: true,
@@ -1646,5 +1650,30 @@ test('turnover preview retains both contracts and allocates one set of unit cost
     for (const id of contracts) await request.delete('/api/contracts/' + id);
     await request.delete('/api/tenants/' + tenant.id);
     await cleanupPaymentFixture(request, fixture);
+  }
+});
+
+test('property selector filters the unit table and footer without replacing portfolio totals', async ({
+  page,
+  request,
+}) => {
+  const f = await createPaymentFixture(request, 'filter', { totalPaid: 500 });
+  try {
+    await page.goto('/#raporty');
+    const table = page.locator('#unit-breakdown');
+    await expect(table.locator('tbody tr')).not.toHaveCount(1);
+    const card = page.locator('[data-rp="' + f.propertyId + '"]');
+    await card.press('Enter');
+    await expect(card).toHaveAttribute('aria-pressed', 'true');
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await expect(table.locator('tbody')).toContainText(f.name);
+    await expect(table.locator('tfoot')).toContainText('500 zł');
+    await expect(table.locator('tfoot td:last-child')).toHaveText(
+      await table.locator('tbody td:last-child').innerText(),
+    );
+    await page.locator('[data-rp="all"]').click();
+    expect(await table.locator('tbody tr').count()).toBeGreaterThan(1);
+  } finally {
+    await cleanupPaymentFixture(request, f);
   }
 });

@@ -117,6 +117,7 @@ router.get('/', (req, res) => {
   res.json({
     period: summary.period,
     period_label: summary.period_label,
+    settlement: summary.settlement,
     revenue: summary.revenue,
     expenses: summary.expenses,
     tax: summary.tax,

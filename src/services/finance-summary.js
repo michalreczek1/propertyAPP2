@@ -3,7 +3,8 @@
 const { periodLabel, previousPeriod, parsePeriod } = require('../utils/period');
 const { computeTaxAmounts } = require('../utils/tax');
 const { getOwnerCosts, ownerCostsForProperty, appendOwnerCostCategories } = require('../utils/owner-costs');
-const { statusExpr, decoratePayment } = require('../utils/payment-balance');
+const { getVersion, financialFingerprint } = require('./report-versions');
+const { balanceExpr, statusExpr, decoratePayment } = require('../utils/payment-balance');
 const { canSeeAll, ownerId, propertyScope } = require('../utils/scope');
 
 function getNum(db, key, fallback = 0, req = null) {
@@ -102,6 +103,7 @@ function baseForPeriod(db, period, req = null) {
       COALESCE(SUM(${paidPartExpr('rent_amount', 'pm')}), 0) AS rent_paid,
       COALESCE(SUM(${paidPartExpr('media_amount', 'pm')}), 0) AS media_paid,
       COALESCE(SUM(${paidPartExpr('other_amount', 'pm')}), 0) AS other_paid,
+      COALESCE(SUM(${balanceExpr('pm')}),0) AS outstanding,
       COUNT(*) AS count,
       COALESCE(SUM(CASE WHEN ${statusExpr('pm')}='paid' THEN 1 ELSE 0 END), 0) AS paid_count,
       COALESCE(SUM(CASE WHEN ${statusExpr('pm')}='overdue' THEN 1 ELSE 0 END), 0) AS overdue_count,
@@ -285,8 +287,29 @@ function perUnitForPeriod(db, period, ownerCosts, req = null) {
   });
 }
 
+// A surplus on one charge cannot settle a different charge.
+function settlement(expected, paid, outstanding) {
+  const collected = round2(expected - outstanding);
+  return { outstanding: round2(outstanding), collected, surplus: Math.max(0, round2(paid - collected)) };
+}
+
+function savedTotals(db, period, req) {
+  const saved = getVersion(db, period, req);
+  return saved ? JSON.parse(saved.snapshot_json).totals : null;
+}
+
 function chartForPeriod(db, period, taxRate, taxKoscielna, req = null) {
   return monthListUntil(period, 12).map((p) => {
+    const frozen = p !== period && savedTotals(db, p, req);
+    if (frozen)
+      return {
+        period: p,
+        revenue: frozen.revenue,
+        media: frozen.media_paid,
+        expenses: frozen.expenses,
+        tax: frozen.tax_total,
+        rent_paid: frozen.rent_paid,
+      };
     const base = baseForPeriod(db, p, req);
     const costs = costsForPeriod(db, p, req);
     const tax = computeTaxAmounts(base.rent_paid || 0, taxRate, taxKoscielna);
@@ -306,9 +329,18 @@ function liveMonthlyFinanceSummary(db, period, req = null, options = {}) {
   const taxKoscielna = getNum(db, 'tax.koscielna', 0, req);
   const current = baseForPeriod(db, period, req);
   const prevPeriod = previousPeriod(period);
-  const prev = prevPeriod ? baseForPeriod(db, prevPeriod, req) : { paid: 0 };
+  const prior = prevPeriod && savedTotals(db, prevPeriod, req);
+  const prev = prior
+    ? { paid: prior.revenue }
+    : prevPeriod
+      ? baseForPeriod(db, prevPeriod, req)
+      : { paid: 0 };
   const costs = costsForPeriod(db, period, req);
-  const prevCosts = prevPeriod ? costsForPeriod(db, prevPeriod, req) : { total: 0 };
+  const prevCosts = prior
+    ? { total: prior.expenses }
+    : prevPeriod
+      ? costsForPeriod(db, prevPeriod, req)
+      : { total: 0 };
   const tax = computeTaxAmounts(current.rent_paid || 0, taxRate, taxKoscielna);
   const properties = propertiesForPeriod(db, period, tax, costs.ownerCosts, req);
   const perUnit = perUnitForPeriod(db, period, costs.ownerCosts, req);
@@ -319,6 +351,7 @@ function liveMonthlyFinanceSummary(db, period, req = null, options = {}) {
     period,
     period_label: periodLabel(period),
     basis: 'charge_period',
+    settlement: settlement(current.gross_expected, current.paid, current.outstanding),
     cash_flow: cashFlowForPeriod(db, period, req),
     revenue: {
       gross: round2(current.paid || 0),
@@ -372,7 +405,6 @@ function liveMonthlyFinanceSummary(db, period, req = null, options = {}) {
 }
 
 function monthlyFinanceSummary(db, period, req = null, options = {}) {
-  const { getVersion, financialFingerprint } = require('./report-versions');
   const saved = options.live ? null : getVersion(db, period, req, options.version);
   if (options.version && !saved) throw Object.assign(new Error('report_version_not_found'), { status: 404 });
   if (!saved) return { ...liveMonthlyFinanceSummary(db, period, req, options), closure: null };
@@ -380,6 +412,13 @@ function monthlyFinanceSummary(db, period, req = null, options = {}) {
   const live = liveMonthlyFinanceSummary(db, period, req, { includeChart: false });
   return {
     ...snapshot,
+    settlement:
+      snapshot.settlement ||
+      settlement(
+        snapshot.revenue.expected,
+        snapshot.revenue.gross,
+        snapshot.per_unit.reduce((sum, row) => sum + decoratePayment(row).balance, 0),
+      ),
     chart_12m: options.includeChart === false ? [] : snapshot.chart_12m,
     closure: {
       version: saved.version,
