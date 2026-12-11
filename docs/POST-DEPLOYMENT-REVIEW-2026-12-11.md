@@ -30,3 +30,9 @@ Kontrolę izolacji kont i zapisów wykonano na odizolowanych danych w pełnym ze
 Pełny `npm run test:ci` wykonano sekwencyjnie: smoke 117/117, Playwright 58/58 oraz regresje autoryzacji/onboardingu, modelu najmu, bezpieczeństwa seedowania, finansów, niezmiennej historii wpłat, wersji raportów, rozwoju funkcji, kontynuacji najmu i importu XLSX. Przejrzano zrzuty widoków z testów.
 
 Naprawiono też wyścig blokad w testowym sprzątaniu SQLite: transakcja od początku pobiera blokadę zapisu. Nie zmienia to produkcyjnych danych ani logiki aplikacji.
+
+## Potwierdzenie po wdrożeniu
+
+Wersję aplikacji `ba5e196` wdrożono na produkcję z odtwarzalną kopią i snapshotem. Powtórzone kontrole dały takie same wyniki: 115 uwierzytelnionych odczytów, 84 raporty, 9 eksportów, 9 pobrań dokumentów i 4 odmowy dostępu anonimowego. Dodatkowe 20 żądań rzeczywistego API potwierdziło 7/7 bieżących przypisań, zachowanie historycznych powiązań nieaktywnych najemców, zgodność 2 zamkniętych raportów i brak duplikatów bieżącego miesiąca. Kontrola danych finansowych, umów i integralności pozostała prawidłowa.
+
+Scenariusze zapisów i cofania operacji przetestowano na danych syntetycznych. Na produkcji nie tworzono testowych wpłat, dopasowań, należności ani dokumentów. W sprawdzonym zakresie nie stwierdzono kolejnych regresji; nie jest to gwarancja braku błędów w każdej możliwej kombinacji danych i działań.
