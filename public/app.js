@@ -545,6 +545,7 @@ function formError(error) {
   const messages = {
     invalid_period: 'Podaj rok i miesiąc w formacie RRRR-MM.',
     invalid_contract_date: 'Sprawdź daty umowy.',
+    tenancy_dates_overlap: 'Poprzedni najem musi zakończyć się przed rozpoczęciem nowego.',
     contract_end_before_start: 'Data końcowa nie może być wcześniejsza niż początek umowy.',
     active_contract_exists_for_unit: 'Lokal ma już aktywną umowę w tym okresie.',
     active_contract_exists_for_tenant: 'Najemca ma już aktywną umowę w tym okresie.',
@@ -4835,7 +4836,13 @@ window.endContractFlow = async function (id) {
 window.tenantTurnover = async function (unitId, contractId = null) {
   const unit = await Api.get(`/units/${unitId}`);
   const contract = contractId ? await Api.get(`/contracts/${contractId}`) : null;
-  const start = todayISO();
+  const scheduledEnd = contract?.tenancy_end_date;
+  let start = todayISO();
+  if (scheduledEnd && scheduledEnd >= start) {
+    const next = new Date(scheduledEnd + 'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate() + 1);
+    start = next.toISOString().slice(0, 10);
+  }
 
   const contractTermsNow = contract ? contractTerms(contract) : null;
   const currentRent = contractTermsNow ? contractTermsNow.rent : Number(unit.base_rent || 0);
@@ -4848,13 +4855,17 @@ window.tenantTurnover = async function (unitId, contractId = null) {
         name: 'previous_end_date',
         label: 'Ostatni dzień poprzedniego najmu',
         type: 'date',
-        hint: 'Puste pole oznacza dzień przed rozpoczęciem nowego najmu.',
+        default: scheduledEnd,
+        hint: scheduledEnd
+          ? 'Puste pole zachowa zaplanowany koniec najmu. Lokal może pozostać wolny do wprowadzenia się następcy.'
+          : 'Puste pole oznacza dzień przed rozpoczęciem nowego najmu.',
       },
       {
         name: 'previous_tenant_inactive',
-        label: 'Stary najemca historyczny',
+        label: 'Po zakończeniu przenieś poprzedniego najemcę do historii',
         type: 'checkbox',
-        default: true,
+        default: scheduledEnd ? !!contract.deactivate_on_end : true,
+        full: true,
       },
     );
   }
@@ -4863,7 +4874,7 @@ window.tenantTurnover = async function (unitId, contractId = null) {
     { name: 'phone', label: 'Telefon' },
     { name: 'email', label: 'Email', type: 'email' },
     { name: 'sms_consent', label: 'Zgoda na SMS', type: 'checkbox', default: false },
-    { name: 'start_date', label: 'Start nowej umowy', type: 'date', default: start },
+    { name: 'start_date', label: 'Start nowej umowy', type: 'date', default: start, required: true },
     { name: 'end_date', label: 'Koniec nowego dokumentu', type: 'date' },
     { name: 'rent', label: 'Czynsz / mies.', type: 'number', step: '0.01', default: currentRent },
     { name: 'media_advance', label: 'Media / mies.', type: 'number', step: '0.01', default: currentMedia },

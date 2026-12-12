@@ -332,6 +332,68 @@ test('contract edits, historical occupancy and future turnover keep separate doc
   }
 });
 
+test('turnover preserves the scheduled departure and vacancy before the successor', async ({
+  page,
+  request,
+}, testInfo) => {
+  const f = await fixture(request, 'vacancy');
+  let successor;
+  try {
+    const c = await f.contract({ start_date: '2021-01-01', end_date: '2021-12-31' });
+    const url = '/api/contracts/' + c.id;
+    expect(
+      (
+        await request.post(url + '/end', {
+          data: { tenancy_end_date: '2096-02-29', set_tenant_inactive: false },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    const data = {
+      unit_id: f.unit.id,
+      previous_contract_id: c.id,
+      end_previous: true,
+      tenant_name: 'Następca',
+      start_date: '2096-04-01',
+      rent: 1500,
+      create_payment: true,
+    };
+    const overlap = await request.post('/api/contracts/turnover', {
+      data: { ...data, start_date: '2096-02-29', previous_end_date: null },
+    });
+    expect(overlap.status()).toBe(409);
+    expect(await overlap.json()).toMatchObject({ error: 'tenancy_dates_overlap' });
+    const response = await request.post('/api/contracts/turnover', { data });
+    expect(response.status()).toBe(201);
+    const result = await response.json();
+    successor = result.tenant.id;
+    f.contracts.push(result.contract.id);
+    expect(result.payment).toBeNull();
+    expect(await (await request.get(url)).json()).toMatchObject({
+      end_date: '2021-12-31',
+      tenancy_end_date: '2096-02-29',
+      deactivate_on_end: 0,
+    });
+    const march = await (await request.get('/api/dashboard?period=2096-03')).json();
+    expect(march.units.find((u) => u.id === f.unit.id).tenant_id).toBeNull();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#nieruchomosci');
+    await page
+      .locator('.gc')
+      .filter({ hasText: f.name })
+      .first()
+      .getByRole('button', { name: 'Zmień najemcę' })
+      .click();
+    const form = page.locator('#m-form');
+    await expect(form.locator('[name=previous_end_date]')).toHaveValue('2096-02-29');
+    await expect(form.locator('[name=start_date]')).toHaveValue('2096-03-01');
+    await expect(form.locator('[name=previous_tenant_inactive]')).not.toBeChecked();
+    await page.screenshot({ path: testInfo.outputPath('turnover-gap.png') });
+  } finally {
+    await f.cleanup();
+    if (successor) await request.delete('/api/tenants/' + successor);
+  }
+});
+
 test('first charge matches the generator and shows the actual saved amount after edits', async ({
   request,
 }) => {

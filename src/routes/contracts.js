@@ -182,7 +182,7 @@ const TurnoverSchema = z.object({
     .nullable()
     .optional(),
   end_previous: z.boolean().optional().default(false),
-  previous_tenant_inactive: z.boolean().optional().default(true),
+  previous_tenant_inactive: z.boolean().optional(),
   tenant_id: z.coerce.number().int().positive().nullable().optional(),
   tenant_name: z.string().optional().nullable(),
   email: z.string().email().optional().nullable().or(z.literal('')),
@@ -1005,9 +1005,13 @@ router.post('/turnover', validate(TurnoverSchema), (req, res) => {
       const start = new Date(b.start_date + 'T00:00:00Z');
       assertContractDates(b);
       start.setUTCDate(start.getUTCDate() - 1);
-      const last = b.previous_end_date || start.toISOString().slice(0, 10);
+      const last = b.previous_end_date || previous.tenancy_end_date || start.toISOString().slice(0, 10);
       if (last >= b.start_date) throw makeConflictError('tenancy_dates_overlap');
-      recordEnd(previous, last, b.previous_tenant_inactive, req, true);
+      const deactivate =
+        b.previous_tenant_inactive ?? (previous.tenancy_end_date ? !!previous.deactivate_on_end : true);
+      if (previous.status !== 'active') throw makeConflictError('contract_not_active');
+      if (last !== previous.tenancy_end_date || deactivate !== !!previous.deactivate_on_end)
+        recordEnd(previous, last, deactivate, req, true);
     }
 
     let tenantId = b.tenant_id || null;
