@@ -95,6 +95,7 @@ Write-Host ""
 $keyPath = $null
 $localRemoteScript = $null
 try {
+Run "Proxmox storage preflight" { & ssh $SshHost "/usr/local/sbin/pve-guard deploy" }
 Run "git archive --format=tar --output `"$archivePath`" HEAD" { & git archive --format=tar --output $archivePath HEAD }
 Run "scp application archive" { & scp $archivePath "${SshHost}:$remoteArchive" }
 
@@ -129,6 +130,7 @@ cleanup() { rm -rf "`$STAGE" "`$ARCHIVE" "`$REMOTE_KEY" "`$REMOTE_SCRIPT"; }
 trap cleanup EXIT
 
 echo "== preflight =="
+/usr/local/sbin/pve-guard deploy
 pct status "`$CT_ID"
 pct exec "`$CT_ID" -- bash -lc "test -d '`$APP_DIR' && test -f '`$DB_FILE'"
 
@@ -139,11 +141,6 @@ pct exec "`$CT_ID" -- bash -lc "tar --exclude='./node_modules' --exclude='./data
 
 echo "== snapshot =="
 $snapshotBlock
-if [ "$SnapshotKeep" -gt 0 ]; then
-  pct listsnapshot "`$CT_ID" | awk '/predeploy-propertyapp-/ {for (i = 1; i <= NF; i++) if (`$i ~ /^predeploy-propertyapp-/) print `$i}' | sort -r | awk 'NR > $SnapshotKeep' | while IFS= read -r old; do
-    [ -z "`$old" ] || pct delsnapshot "`$CT_ID" "`$old"
-  done
-fi
 if [ "$AppBackupKeep" -gt 0 ]; then
   pct exec "`$CT_ID" -- bash -lc "find /opt/propertyapp/backups -mindepth 1 -maxdepth 1 -type d -name 'app-predeploy-*' -printf '%f\\n' | sort -r | awk 'NR > $AppBackupKeep' | while IFS= read -r old; do
     case \"\`$old\" in
@@ -233,6 +230,11 @@ pct exec "`$CT_ID" -- systemctl is-active --quiet "`$SERVICE_NAME"
 pct exec "`$CT_ID" -- curl -fsS http://127.0.0.1:8090/health
 
 echo "== cleanup =="
+if [ "$SnapshotKeep" -gt 0 ]; then
+  pct listsnapshot "`$CT_ID" | awk '/predeploy-propertyapp-/ {for (i = 1; i <= NF; i++) if (`$i ~ /^predeploy-propertyapp-/) print `$i}' | sort -r | awk 'NR > $SnapshotKeep' | while IFS= read -r old; do
+    [ -z "`$old" ] || pct delsnapshot "`$CT_ID" "`$old"
+  done
+fi
 
 echo "Deploy OK: $commit"
 echo "DB backups: /opt/propertyapp/data/backups (online snapshot, integrity-checked)"
