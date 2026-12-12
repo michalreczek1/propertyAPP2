@@ -174,10 +174,10 @@ for (const width of [1440, 390]) {
       expect(expense.ok()).toBeTruthy();
       expenseId = (await expense.json()).id;
       await page.setViewportSize({ width, height: 900 });
-      await page.route('**/app.js', (route) =>
+      await page.route('**/app.js*', (route) =>
         route.fulfill({ contentType: 'application/javascript', body: originalApp }),
       );
-      await page.route('**/styles.css', (route) =>
+      await page.route('**/styles.css*', (route) =>
         route.fulfill({ contentType: 'text/css', body: originalStyles }),
       );
       await page.goto('/#dashboard');
@@ -185,8 +185,8 @@ for (const width of [1440, 390]) {
       await page.evaluate(() => document.fonts.ready);
       const original = await layout();
       await page.screenshot({ path: testInfo.outputPath(`dashboard-before-${width}.png`) });
-      await page.unroute('**/app.js');
-      await page.unroute('**/styles.css');
+      await page.unroute('**/app.js*');
+      await page.unroute('**/styles.css*');
       await page.reload();
       await expect(page.getByRole('button', { name: 'Pokaż podsumowanie przychodu miesiąca' })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);

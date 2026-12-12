@@ -4,33 +4,8 @@
  * Tworzy schemat bazy SQLite. Idempotentne (CREATE IF NOT EXISTS).
  * Bezpieczne do wielokrotnego uruchamiania.
  */
-const fs = require('fs');
-const path = require('path');
 const db = require('../src/db');
 const { dueDate } = require('../src/utils/period');
-
-function loadEnvFile(file) {
-  if (!fs.existsSync(file)) return;
-  let content;
-  try {
-    content = fs.readFileSync(file, 'utf8');
-  } catch (err) {
-    if (err && err.code === 'EACCES') return;
-    throw err;
-  }
-  for (const line of content.split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)=(.*)\s*$/);
-    if (!m || process.env[m[1]]) continue;
-    let value = m[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    process.env[m[1]] = value;
-  }
-}
-
-loadEnvFile(path.join(__dirname, '..', '.env'));
-loadEnvFile('/etc/propertyapp/auth.env');
 
 const SCHEMA = `
 -- ── APP USERS ───────────────────────────────────────
@@ -1066,6 +1041,10 @@ applyMigration('2026-12-11-020-tenancy-end', () => {
     -- The prior field is the only known boundary for already closed records.
     UPDATE contracts SET tenancy_end_date=end_date WHERE status='ended';
   `);
+});
+
+applyMigration('2026-12-12-021-payment-entry-lookup', () => {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_payment_entries_payment ON payment_entries(payment_id)');
 });
 
 console.log('✓ Schemat bazy gotowy:', db.name);

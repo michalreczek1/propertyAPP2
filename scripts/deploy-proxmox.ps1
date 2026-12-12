@@ -6,8 +6,8 @@ param(
   [string]$UploadsDir = "/opt/propertyapp/data/uploads",
   [string]$ServiceName = "propertyapp.service",
   [string]$EnvFile = "/etc/propertyapp/auth.env",
-  [int]$SnapshotKeep = 3,
-  [int]$AppBackupKeep = 5,
+  [int]$SnapshotKeep = 2,
+  [int]$AppBackupKeep = 2,
   [string]$GroqApiKey = $env:GROQ_API_KEY,
   [switch]$SkipTests,
   [switch]$SkipSnapshot,
@@ -61,6 +61,7 @@ if ($RequireGroqKey -and [string]::IsNullOrWhiteSpace($GroqApiKey)) {
 if (-not $SkipTests) {
   Run "npm run lint" { & npm run lint }
   Run "npm run format:check" { & npm run format:check }
+  Run "npm run test:backup" { & npm run test:backup }
   Run "npm run smoke" { & npm run smoke }
   Run "npm run test:auth" { & npm run test:auth }
   Run "npm run test:rental-model" { & npm run test:rental-model }
@@ -141,15 +142,6 @@ pct exec "`$CT_ID" -- bash -lc "tar --exclude='./node_modules' --exclude='./data
 
 echo "== snapshot =="
 $snapshotBlock
-if [ "$AppBackupKeep" -gt 0 ]; then
-  pct exec "`$CT_ID" -- bash -lc "find /opt/propertyapp/backups -mindepth 1 -maxdepth 1 -type d -name 'app-predeploy-*' -printf '%f\\n' | sort -r | awk 'NR > $AppBackupKeep' | while IFS= read -r old; do
-    case \"\`$old\" in
-      app-predeploy-*) rm -rf -- \"/opt/propertyapp/backups/\`$old\" ;;
-      *) echo \"Refusing to remove unexpected backup path: \`$old\" >&2; exit 1 ;;
-    esac
-  done"
-fi
-
 echo "== stage archive =="
 rm -rf "`$STAGE"
 mkdir -p "`$STAGE"
@@ -234,6 +226,15 @@ if [ "$SnapshotKeep" -gt 0 ]; then
   pct listsnapshot "`$CT_ID" | awk '/predeploy-propertyapp-/ {for (i = 1; i <= NF; i++) if (`$i ~ /^predeploy-propertyapp-/) print `$i}' | sort -r | awk 'NR > $SnapshotKeep' | while IFS= read -r old; do
     [ -z "`$old" ] || pct delsnapshot "`$CT_ID" "`$old"
   done
+fi
+
+if [ "$AppBackupKeep" -gt 0 ]; then
+  pct exec "`$CT_ID" -- bash -lc "find /opt/propertyapp/backups -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/app-predeploy-[0-9]{8}-[0-9]{6}' -printf '%f\\n' | sort -r | awk 'NR > $AppBackupKeep' | while IFS= read -r old; do
+    case \"\`$old\" in
+      app-predeploy-*) rm -rf -- \"/opt/propertyapp/backups/\`$old\" ;;
+      *) echo \"Refusing to remove unexpected backup path: \`$old\" >&2; exit 1 ;;
+    esac
+  done"
 fi
 
 echo "Deploy OK: $commit"

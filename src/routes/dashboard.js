@@ -6,6 +6,18 @@ const { currentPeriod, isValidPeriod, dueDate, todayLocalISO } = require('../uti
 const { monthlyFinanceSummary } = require('../services/finance-summary');
 const { contractsEndingWithinDays, decorateContractsWithTerms } = require('../utils/contract-amendments');
 
+const { canSeeAll, ownerId } = require('../utils/scope');
+
+router.get('/badges', (req, res) => {
+  const all = canSeeAll(req);
+  const scope = all ? '' : ' AND owner_user_id = ?';
+  const sql = `SELECT
+ (SELECT count(*) FROM tenants WHERE status = 'active'${scope}) AS tenants,
+ (SELECT count(*) FROM payments p WHERE ${overdueExpr('p')}${scope}) AS payments,
+ (SELECT count(*) FROM tasks WHERE status = 'open'${scope}) AS tasks`;
+  res.json(db.prepare(sql).get(...(all ? [] : Array(3).fill(ownerId(req)))));
+});
+
 router.get('/', (req, res) => {
   const period = req.query.period || currentPeriod();
   if (!isValidPeriod(period)) return res.status(400).json({ error: 'invalid_period' });

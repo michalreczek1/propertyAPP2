@@ -22,17 +22,17 @@ Domyślnie skrypt:
 
 - sprawdza czystość repozytorium,
 - uruchamia sekwencyjnie pełny zestaw: smoke, auth, model najmu, seed safety, finanse i Playwright,
-- tworzy `git archive` aktualnego commita,
+- sprawdza dostępną przestrzeń przez `/usr/local/sbin/pve-guard deploy` na hoście i tworzy `git archive` aktualnego commita,
 - kopiuje archiwum na host `proxmox`,
 - robi zweryfikowany online backup SQLite (bez ryzyka WAL), archiwum uploads/konfiguracji i backup katalogu aplikacji,
 - robi snapshot kontenera,
-- utrzymuje 14 ostatnich snapshotów wdrożeniowych (parametr `-SnapshotKeep`),
+- po kontroli stanu usługi zachowuje dwie migawki wdrożeniowe (`-SnapshotKeep`) i dwie kopie katalogu aplikacji (`-AppBackupKeep`),
 - aktualizuje `/etc/propertyapp/auth.env`, jeśli podano `GROQ_API_KEY`,
 - wdraża pliki do `/opt/propertyapp/app`,
 - wykonuje `npm ci --omit=dev`,
 - uruchamia migrację na właściwej bazie `DB_FILE=/opt/propertyapp/data/property.db`,
 - restartuje `propertyapp.service`,
-- instaluje oraz aktywuje codzienny timer `propertyapp-backup.timer` (03:00, retencja 14 kopii),
+- instaluje oraz aktywuje codzienny timer `propertyapp-backup.timer` (03:00, 3 ostatnie zestawy bazy i plików łącznie z kopiami z wdrożeń),
 - sprawdza `/health` i publiczny endpoint.
 
 ## Przydatne warianty
@@ -66,17 +66,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy-proxmox.ps1 -DryRun
 
 Skrypt wypisuje nazwy backupów po deployu. Typowe ścieżki:
 
-- baza: `/opt/propertyapp/data/backups/property-YYYYMMDD-HHMMSS-predeploy.db`
+- baza: `/opt/propertyapp/data/backups/property-YYYY-MM-DDTHH-MM-SS.db`
 - app: `/opt/propertyapp/backups/app-predeploy-YYYYMMDD-HHMMSS/app.tar`
 - snapshot: `predeploy-propertyapp-YYYYMMDD-HHMMSS`
 
-Rollback całego CT z hosta Proxmox:
-
-```bash
-pct listsnapshot 109
-pct rollback 109 predeploy-propertyapp-YYYYMMDD-HHMMSS
-pct start 109
-```
+W pierwszej kolejności wycofaj wyłącznie kod. Przywrócenie całego kontenera z migawki cofa też produkcyjne wpłaty i dokumenty. Zachowaj bieżącą spójną kopię i porównaj stan danych w izolowanej instancji.
 
 Rollback samego katalogu aplikacji:
 
@@ -84,11 +78,7 @@ Rollback samego katalogu aplikacji:
 pct exec 109 -- bash -lc "cd /opt/propertyapp/app && tar -xf /opt/propertyapp/backups/app-predeploy-YYYYMMDD-HHMMSS/app.tar -C /opt/propertyapp/app && chown -R propertyapp:propertyapp /opt/propertyapp/app && systemctl restart propertyapp.service"
 ```
 
-Rollback samej bazy:
-
-```bash
-pct exec 109 -- bash -lc "systemctl stop propertyapp.service && cp /opt/propertyapp/data/backups/property-YYYYMMDD-HHMMSS-predeploy.db /opt/propertyapp/data/property.db && chown propertyapp:propertyapp /opt/propertyapp/data/property.db && systemctl start propertyapp.service"
-```
+Naprawy danych wykonuj na serwerze po porównaniu aktualnej bazy z osobno otwartą kopią. Przywracaj wyłącznie potwierdzone brakujące wpisy w transakcji, zachowując późniejsze operacje. Sprawdź `integrity_check`, `foreign_key_check` i salda.
 
 ## Diagnostyka po deployu
 

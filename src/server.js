@@ -159,6 +159,8 @@ function requirePageAuth(req, res, next) {
 }
 
 app.use(requirePageAuth);
+const browserScript = require('./browser-script').buildBrowserScript();
+app.get('/app.js', browserScript.serve);
 app.use(
   express.static(PUBLIC_DIR, {
     index: false,
@@ -175,14 +177,12 @@ app.use(
 
 function serveIndex(_req, res) {
   let html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-  // wstrzyknij ?v=<mtime> do app.js i styles.css aby ominąć cache CF/przeglądarki przy kolejnych deploy
-  for (const f of ['app.js', 'styles.css']) {
-    try {
-      const v = Math.floor(fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs);
-      const re = new RegExp(`(["'])\\/?${f.replace('.', '\\.')}(\\?[^"']*)?\\1`, 'g');
-      html = html.replace(re, `$1/${f}?v=${v}$1`);
-    } catch {}
-  }
+  html = html
+    .replace('src="/app.js"', 'src="/app.js?v=' + browserScript.version + '"')
+    .replace(
+      'href="/styles.css"',
+      'href="/styles.css?v=' + Math.floor(fs.statSync(path.join(PUBLIC_DIR, 'styles.css')).mtimeMs) + '"',
+    );
   html = html.replace(
     '</head>',
     `<meta name="csp-style-nonce" content="${res.locals.cspStyleNonce}"></head>`,

@@ -2,6 +2,14 @@
 
 Private rental property management app.
 
+## Browser application
+
+The server assembles the classic script at startup from the ordered list in [src/browser-script.js](src/browser-script.js). Each view lives in [src/browser](src/browser). Shared declarations live in core, forms and navigation. The sections share a single scope. Keep initialization last, register new views in navigation and restart the Node server after editing browser scripts. No generated bundle is committed.
+
+The authenticated HTML page references a content-versioned `/app.js`. The server prepares gzip and plain responses once, varies on Accept-Encoding and only enables immutable caching for the matching version. The navigation counters come from `/api/dashboard/badges` and use the same owner scope and overdue rules as the lists.
+
+Run `npm run test:ci` for sequential checks, including backup rotation, account isolation and Playwright. [Deployment and recovery](DEPLOY-PROXMOX.md) describes the local retention limits.
+
 ## Core workflows
 
 - Bank reconciliation imports CSV statements, skips duplicates, scores payment matches and requires confirmation before updating a payment. Confirmed matches can be undone.

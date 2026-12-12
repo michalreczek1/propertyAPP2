@@ -751,6 +751,22 @@ async function main() {
       'cash receipts leaked across owners',
     );
   }
+  for (const Cookie of [registerCookie, userCookie]) {
+    const get = async (endpoint) => {
+      const response = await fetch(base + '/api/' + endpoint, { headers: { Cookie } });
+      expect(response.ok, endpoint + ' failed');
+      return response.json();
+    };
+    const badges = await get('dashboard/badges');
+    for (const [key, status] of [
+      ['tenants', 'active'],
+      ['payments', 'overdue'],
+      ['tasks', 'open'],
+    ]) {
+      const rows = await get(key + '?status=' + status);
+      expect(badges[key] === rows.length, 'incorrect owner badge for ' + key);
+    }
+  }
   const foreignPropertyForRegistered = await fetch(base + `/api/properties/${userPropertyId}`, {
     headers: { Cookie: registerCookie },
   });

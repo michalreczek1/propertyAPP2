@@ -1707,61 +1707,12 @@ html {
   color: var(--t1);
 }
 
-/* ── HISTORY ── */
-.hist-month {
-  padding: 8px 18px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-}
-.hm-lbl {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.hm-sum {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--emerald);
-  font-weight: 600;
-}
-
 /* ── TENANT CARDS ── */
 .tenant-bento {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 12px;
   align-items: start;
-}
-.tc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-}
-.tc {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 18px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.tc:hover {
-  border-color: rgba(139, 92, 246, 0.3);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(139, 92, 246, 0.1);
-}
-.tc-warn {
-  border-color: rgba(245, 158, 11, 0.3);
-}
-.tc-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
 }
 .tc-av {
   width: 40px;
@@ -1773,45 +1724,6 @@ html {
   font-size: 15px;
   font-weight: 700;
   flex-shrink: 0;
-}
-.tc-name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--t1);
-}
-.tc-room {
-  font-size: 11px;
-  color: var(--text-subtle);
-  margin-top: 1px;
-}
-.tc-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  padding: 4px 0;
-}
-.tc-lbl {
-  color: var(--text-subtle);
-}
-.tc-val {
-  font-family: var(--mono);
-  font-weight: 500;
-  color: var(--t2);
-  font-size: 11.5px;
-}
-.tc-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.tc-rent {
-  font-size: 18px;
-  font-weight: 700;
-  font-family: var(--mono);
-  color: var(--emerald);
 }
 .tc-cta {
   font-size: 12px;
@@ -2529,44 +2441,6 @@ select.slim {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-.assistant-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.assistant-form label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.assistant-input-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 10px;
-  align-items: stretch;
-}
-.assistant-input-row textarea {
-  min-height: 82px;
-  resize: vertical;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.045);
-  padding: 12px 13px;
-  outline: none;
-  color: var(--t1);
-  line-height: 1.45;
-  font-size: 14px;
-}
-.assistant-input-row textarea:focus {
-  border-color: var(--violet);
-  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
-}
-.assistant-period {
-  color: var(--text-muted);
-  font-size: 12px;
 }
 .assistant-empty {
   border: 1px dashed var(--border-bright);
@@ -3650,132 +3524,6 @@ select.slim {
   flex-shrink: 0;
 }
 
-/* ── UNIT DETAIL CARD (nieruchomości) ── */
-.unit-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 20px;
-}
-.udc {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  overflow: hidden;
-}
-.udc-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-.udc-h-l {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  flex: 1;
-}
-.udc-h-r {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.unit-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  height: 22px;
-  padding: 0 8px;
-  background: var(--violet-l);
-  color: var(--violet);
-  border: 1px solid rgba(139, 92, 246, 0.25);
-  border-radius: 6px;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-}
-.udc-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--t1);
-}
-.udc-area {
-  font-size: 11px;
-  color: var(--text-subtle);
-  font-weight: 400;
-}
-.udc-sub {
-  font-size: 11px;
-  color: var(--text-subtle);
-  margin-top: 2px;
-}
-.udc-body {
-  padding: 14px 16px;
-}
-.udc-tenant {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-bottom: 12px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-.udc-tenant-info {
-  flex: 1;
-  min-width: 0;
-}
-.udc-tenant-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--t1);
-}
-.udc-tenant-meta {
-  font-size: 11px;
-  color: var(--text-subtle);
-  margin-top: 2px;
-}
-.udc-vacant {
-  font-size: 12px;
-  color: var(--text-subtle);
-  font-style: italic;
-}
-.udc-stats {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-}
-.udc-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.udc-lbl {
-  font-size: 10px;
-  color: var(--text-subtle);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.udc-val {
-  font-size: 13px;
-  font-weight: 600;
-  font-family: var(--mono);
-  color: var(--t1);
-}
-.udc-foot {
-  display: flex;
-  gap: 6px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.02);
-}
-
 /* ── TENANT ROW (compact list) ── */
 .tenant-rows {
   display: flex;
@@ -4226,9 +3974,6 @@ select.slim {
   .kpi-strip > .kpi-sm:nth-child(6) {
     display: none;
   }
-  .udc-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .pay-grid {
     grid-template-columns: 1fr;
   }
@@ -4296,14 +4041,10 @@ select.slim {
     font-size: 24px;
   }
   .t-name,
-  .udc-name,
-  .tc-name,
   .up-name {
     font-size: 14.5px;
   }
   .t-sub,
-  .udc-sub,
-  .udc-tenant-meta,
   .up-detail {
     font-size: 12px;
   }
@@ -4316,7 +4057,6 @@ select.slim {
   .ftab,
   .tb-btn,
   .summary-row,
-  .tc-row,
   .cr-label {
     font-size: 13px;
   }
@@ -4359,9 +4099,6 @@ select.slim {
   }
   .tenant-row > :nth-child(n + 3) {
     display: none;
-  }
-  .udc-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .owner-risk-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4462,9 +4199,6 @@ select.slim {
   .content {
     padding: 12px 12px calc(80px + env(safe-area-inset-bottom));
     gap: 10px;
-  }
-  .assistant-input-row {
-    grid-template-columns: 1fr;
   }
   .assistant-grid {
     grid-template-columns: 1fr 1fr;
@@ -4777,7 +4511,6 @@ select.slim {
 .pc-addr,
 .tr-mini,
 .rr-code,
-.unit-badge,
 .t td[data-label='Lokal'],
 .t td[data-dashboard-unit] {
   color: var(--text-label);
